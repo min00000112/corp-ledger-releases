@@ -797,8 +797,8 @@ PAGES.import = async () => {
             <option value="col" ${st.vatMode === 'col' ? 'selected' : ''}>엑셀의 부가세 열 사용 (있으면 카드과세 57)</option>
             <option value="split" ${st.vatMode === 'split' ? 'selected' : ''}>모두 과세: 금액에서 10% 부가세 분리</option>
             <option value="none" ${st.vatMode === 'none' ? 'selected' : ''}>부가세 없음 (전액 비용, 카드대금은 미지급금)</option></select></label>` : ''}
-        ${st.type.startsWith('invoice') ? `<label class="f">결제(분개)<select id="im-settle"><option value="2" ${st.settle === '2' ? 'selected' : ''}>2 외상</option><option value="1" ${st.settle === '1' ? 'selected' : ''}>1 현금</option><option value="4" ${st.settle === '4' ? 'selected' : ''}>4 카드</option></select></label>
-          <label class="f">&nbsp;<span><input type="checkbox" id="im-newp" ${st.createPartners ? 'checked' : ''}> 없는 거래처 자동 등록</span></label>` : ''}
+        ${st.type.startsWith('invoice') ? `<label class="f">결제(분개)<select id="im-settle"><option value="2" ${st.settle === '2' ? 'selected' : ''}>2 외상</option><option value="1" ${st.settle === '1' ? 'selected' : ''}>1 현금</option><option value="4" ${st.settle === '4' ? 'selected' : ''}>4 카드</option></select></label>` : ''}
+        ${st.type !== 'card' ? `<label class="f">&nbsp;<span><input type="checkbox" id="im-newp" ${st.createPartners ? 'checked' : ''}> 없는 거래처 자동 등록</span></label>` : ''}
         <label class="f">연도 없는 날짜의 연도<input type="number" id="im-year" value="${st.year}"></label>
       </div>
       <h2 style="margin-top:18px">열 지정 <span class="muted" style="font-size:12px;font-weight:normal">자동으로 찾았어요. 틀린 칸만 바꾸세요.</span></h2>
@@ -817,17 +817,22 @@ PAGES.import = async () => {
   let drafts = [];
   const findPartner = (x) => {
     if (x.bizNo) { const p = S.partners.find((p) => IL.bizDigits(p.biz_no) === x.bizNo); if (p) return p; }
-    if (x.partnerName) { const p = S.partners.find((p) => p.name === x.partnerName); if (p) return p; }
-    if (st.type === 'bank' && x.memo) {
-      const m = IL.norm(x.memo);
-      return S.partners.filter((p) => p.name && IL.norm(p.name).length >= 2 && m.includes(IL.norm(p.name))).sort((a, b) => b.name.length - a.name.length)[0] || null;
-    }
+    if (x.partnerName) { const p = S.partners.find((p) => p.name === x.partnerName) || S.partners.find((p) => IL.coreName(p.name) === IL.coreName(x.partnerName)); if (p) return p; }
+    if (st.type === 'bank') return IL.matchPartner(x.bankPartner || x.memo, S.partners);
+    return null;
+  };
+  // 없는 거래처: 통장은 상대방 표시에서 이름을 뽑고, 세금계산서는 상호·사업자번호
+  const newPartnerOf = (x) => {
+    if (!st.createPartners) return null;
+    if (st.type.startsWith('invoice')) return x.partnerName || x.bizNo ? { name: x.partnerName, biz_no: x.bizNo } : null;
+    if (st.type === 'bank' && x.bankPartner) { const sp = IL.splitBankText(x.bankPartner); return sp.name && !sp.payroll ? { name: sp.name } : null; }
     return null;
   };
   const refresh = async () => {
     if (!st.sheets) return;
     await loadRefs();
     const hints = await db('importHints');
+    S.importHints = hints;
     const xs = IL.buildRows(sheet().rows, st.header, st.type, st.map, { year: st.year });
     drafts = xs.map((x) => {
       if (st.type === 'card') {
@@ -836,7 +841,7 @@ PAGES.import = async () => {
       }
       const partner = findPartner(x);
       const sug = IL.suggestAccount(x, st.type, hints, partner);
-      const d = { x, partner, newPartner: !partner && st.type.startsWith('invoice') && st.createPartners && (x.partnerName || x.bizNo) ? { name: x.partnerName, biz_no: x.bizNo } : null, account: sug.code, why: sug.why, checked: true, tags: [] };
+      const d = { x, partner, newPartner: partner ? null : newPartnerOf(x), account: sug.code, why: sug.why, checked: true, tags: [] };
       if ((x.amount ?? 0) < 0 || (x.supply ?? 0) < 0) { d.checked = false; d.blocked = true; d.tags.push('취소·마이너스 건 (직접 입력)'); }
       return d;
     });
@@ -874,11 +879,11 @@ PAGES.import = async () => {
         ${isBank ? '<th class="num">입금</th><th class="num">출금</th>' : '<th>유형</th><th class="num">공급가액</th><th class="num">세액</th><th class="num">합계</th>'}<th>계정</th><th>상태</th></tr></thead><tbody>
       ${drafts.map((d, i) => `<tr class="${d.checked ? '' : 'alt'}"><td><input type="checkbox" data-ck="${i}" ${d.checked ? 'checked' : ''} ${d.blocked ? 'disabled' : ''}></td><td class="muted">${d.x.row}</td><td>${d.x.date}</td>
         <td class="memo">${esc(d.x.memo || d.x.item)}</td>
-        <td>${d.partner ? esc(d.partner.name) : d.newPartner ? `<span class="tag">새로 등록</span> ${esc(d.newPartner.name || d.newPartner.biz_no)}` : '<span class="muted">-</span>'}</td>
+        <td style="white-space:nowrap"><input class="im-pt" data-i="${i}" value="${esc(d.partner ? d.partner.name : d.newPartner ? (d.newPartner.name || d.newPartner.biz_no) : '')}" placeholder="-" style="width:120px">${d.newPartner && !d.partner ? ' <span class="tag">새로 등록</span>' : ''}</td>
         ${isBank ? `<td class="num">${fmt(d.x.inAmt || '')}</td><td class="num">${fmt(d.x.outAmt || '')}</td>` : `<td>${vatCodeOf(d) ? `${vatCodeOf(d)} ${esc(S.meta.vatCodes[vatCodeOf(d)].name)}` : '<span class="muted">일반</span>'}</td><td class="num">${fmt(d.x.supply)}</td><td class="num">${fmt(d.x.vat)}</td><td class="num">${fmt(d.x.amount)}</td>`}
         <td><input class="im-acct" data-i="${i}" value="${esc(d.account)}" style="width:62px"> <span class="lines-mini">${d.account ? esc(acctName(d.account)) : '<span class="neg">선택 필요</span>'}</span>${d.why && d.account ? ` <span class="muted" style="font-size:11px">${esc(d.why)}</span>` : ''}</td>
         <td>${d.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join(' ')}</td></tr>`).join('') || `<tr><td colspan="10" class="empty">불러올 행이 없습니다. 머리글 행과 열 지정을 확인하세요.</td></tr>`}</tbody></table></div>
-      <div class="keys">계정 칸에 코드를 입력하거나 <kbd>F2</kbd>로 검색하세요. 여기서 고른 계정은 기억해 두었다가 다음에 같은 내용이 나오면 자동으로 추천합니다.
+      <div class="keys">계정 칸에 코드를 입력하거나 <kbd>F2</kbd>로 검색하세요. 거래처 칸은 이름을 고치거나 지우거나 <kbd>F2</kbd>로 기존 거래처를 고를 수 있습니다. 여기서 고른 계정은 기억해 두었다가 다음에 같은 내용이 나오면 자동으로 추천합니다.
         ${isBank ? `입금은 차변 ${esc(acctName(st.bankAcct))} / 대변 선택 계정, 출금은 차변 선택 계정 / 대변 ${esc(acctName(st.bankAcct))}으로 입력됩니다.` : st.type === 'card' ? '부가세가 있으면 매입매출전표(57 카드과세, 카드대금은 미지급금), 없으면 일반전표(차변 계정 / 대변 미지급금)로 입력됩니다.' : '매입매출전표(전자 발행)로 입력됩니다.'}</div></div>`;
     $('#im-all').onchange = () => { drafts.forEach((d) => { if (!d.blocked) d.checked = $('#im-all').checked; }); renderPreview(); };
     $$('[data-ck]').forEach((c) => c.onchange = () => { drafts[c.dataset.ck].checked = c.checked; renderPreview(); });
@@ -886,6 +891,21 @@ PAGES.import = async () => {
       const set = (code) => { drafts[inp.dataset.i].account = code; drafts[inp.dataset.i].why = '직접 지정'; renderPreview(); };
       inp.onchange = () => { const v = inp.value.trim(); if (!v || S.accounts.find((a) => a.code === v)) set(v); else codeHelp('account', v).then((r) => r && set(r.code)); };
       inp.onkeydown = (e) => { if (e.key === 'F2') { e.preventDefault(); codeHelp('account', inp.value).then((r) => r && set(r.code)); } };
+    });
+    $$('.im-pt').forEach((inp) => {
+      const d = drafts[inp.dataset.i];
+      const setP = (p, name) => {
+        d.partner = p || null; d.newPartner = !p && name ? { name } : null;
+        if (p) { const sug = IL.suggestAccount(d.x, st.type, S.importHints || {}, p); if (sug.code && sug.why.startsWith('거래처') && (!d.account || d.why === '키워드' || d.why.startsWith('거래처'))) { d.account = sug.code; d.why = sug.why; } }
+        renderPreview();
+      };
+      inp.onchange = () => {
+        const v = inp.value.trim();
+        if (!v) return setP(null, '');
+        const p = S.partners.find((x) => x.name === v || x.code === v) || S.partners.find((x) => IL.coreName(x.name) === IL.coreName(v));
+        setP(p, v);
+      };
+      inp.onkeydown = (e) => { if (e.key === 'F2') { e.preventDefault(); codeHelp('partner', inp.value).then((r) => r && setP(S.partners.find((x) => x.id === r.id), r.name)); } };
     });
     const bulk = async () => {
       let v = $('#im-bulk').value.trim();
@@ -904,7 +924,7 @@ PAGES.import = async () => {
     const items = sel.map((d) => {
       const x = d.x;
       const partner = d.partner ? { id: d.partner.id } : d.newPartner;
-      const rule = st.type.startsWith('invoice') ? null : { keyword: IL.norm(x.memo), dir: st.type === 'bank' && x.inAmt ? 'in' : 'out', account_code: d.account };
+      const rule = st.type.startsWith('invoice') ? null : { keyword: IL.ruleKeyword(x), dir: st.type === 'bank' && x.inAmt ? 'in' : 'out', account_code: d.account };
       if (st.type === 'bank') {
         const L2 = x.inAmt ? [{ account_code: st.bankAcct, debit: x.inAmt, credit: 0 }, { account_code: d.account, debit: 0, credit: x.inAmt }]
           : [{ account_code: d.account, debit: x.outAmt, credit: 0 }, { account_code: st.bankAcct, debit: 0, credit: x.outAmt }];

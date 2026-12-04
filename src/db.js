@@ -681,7 +681,10 @@ class Ledger {
         AND (a.type IN ('revenue','expense') OR l.account_code IN ('146','150','153') OR (l.account_code BETWEEN '201' AND '249'))
       ORDER BY e.date, e.id`);
     for (const r of rows) { (pa[r.pid] ||= {})[r.credit ? 'in' : 'out'] = r.account_code; }
-    return { rules, partnerAccounts: pa };
+    // 외상매출금·받을어음 / 외상매입금·지급어음·미지급금이 있었던 거래처
+    const pids = (codes) => this.all(`SELECT DISTINCT COALESCE(l.partner_id, e.partner_id) AS pid FROM lines l JOIN entries e ON e.id=l.entry_id
+      WHERE l.account_code IN (${codes.map(() => '?').join(',')}) AND COALESCE(l.partner_id, e.partner_id) IS NOT NULL`, codes).map((r) => r.pid);
+    return { rules, partnerAccounts: pa, arPartners: pids(['108', '110']), apPartners: pids(['251', '252']) };
   }
   // keys: 이미 불러온 키, similar: [{i, date, account_code, debit, credit}] 직접 입력한 비슷한 전표
   importCheck(keys, similar) {

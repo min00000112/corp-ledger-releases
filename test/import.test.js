@@ -74,5 +74,35 @@ const F = (f) => path.join(__dirname, 'fixtures', f);
   assert.strictEqual(hn.partnerAccounts[pid].in, '412');
   assert.throws(() => db.saveImport([{ kind: 'entry', row: 9, data: { date: '2026-11-04', lines: [{ account_code: '103', debit: 1 }, { account_code: '', credit: 1 }] } }]), /9행/);
   assert.strictEqual(db.listEntries({}).length, 2, '실패 시 전체 취소');
+
+  // 농협·우리은행형: 거래기록사항/기재내용 + 이체메모·거래메모 (가상의 이름)
+  {
+    const rows = [['입출금거래내역조회'], [], ['구분', '거래일자', '출금금액(원)', '입금금액(원)', '거래 후 잔액(원)', '거래내용', '거래기록사항', '거래점', '거래시간', '이체메모', '거래메모'],
+      ['1', '2026/11/30', 300000, '', 1000, 'G-국민은행', '국민가상물류', '본점', '10:00:00', '11월분', '11월분'],
+      ['2', '2026/11/29', 200000, '', 1300, 'G-카카오', '홍길동 운송료', '본점', '10:00:00', '', ''],
+      ['3', '2026/11/28', 50000, '', 1500, '인터넷당행', '세종회차비', '본점', '10:00:00', '', ''],
+      ['4', '2026/11/27', 2000000, '', 1550, '인터넷당행', '김가상 급여', '본점', '10:00:00', '10월', '10월'],
+      ['5', '2026/11/26', 80000, '', 3550, 'G-우리은행', '8월세종', '본점', '10:00:00', '', '']];
+    const h2 = L.detectHeader(rows); assert.strictEqual(h2, 2);
+    const t2 = L.guessType(rows[h2], rows[h2 + 1]); assert.strictEqual(t2, 'bank');
+    const m2 = L.autoMap(rows[h2], t2);
+    assert.strictEqual(m2.bankpartner, 6); assert.strictEqual(m2.out, 2); assert.strictEqual(m2.memo2, 9); assert.strictEqual(m2.memo3, 10);
+    const r2 = L.buildRows(rows, h2, t2, m2, {});
+    assert.strictEqual(r2[0].memo, '국민가상물류 · 11월분 · G-국민은행');
+    assert.deepStrictEqual(L.splitBankText(r2[0].bankPartner), { name: '가상물류', desc: '', payroll: false });
+    assert.strictEqual(L.splitBankText(r2[1].bankPartner).name, '홍길동');
+    assert.strictEqual(L.ruleKeyword(r2[1]), '운송료');
+    assert.strictEqual(L.splitBankText(r2[2].bankPartner).name, '', '회차비는 거래처 아님');
+    assert.strictEqual(L.splitBankText(r2[3].bankPartner).payroll, true);
+    const H = { rules: [], partnerAccounts: {} };
+    assert.strictEqual(L.suggestAccount(r2[1], t2, H, null).code, '824');
+    assert.strictEqual(L.suggestAccount(r2[3], t2, H, null).code, '802');
+    assert.notStrictEqual(L.suggestAccount(r2[4], t2, H, null).code, '819', '8월세종은 월세 아님');
+    const ps = [{ id: 7, name: '(주)가상물류' }];
+    assert.strictEqual(L.matchPartner('국민가상물류', ps).id, 7);
+    assert.strictEqual(L.suggestAccount(r2[0], t2, { rules: [], partnerAccounts: { 7: { out: '824' } }, apPartners: [] }, ps[0]).code, '824');
+    assert.strictEqual(L.suggestAccount(r2[0], t2, { rules: [], partnerAccounts: {}, apPartners: [7] }, ps[0]).code, '251');
+    assert.strictEqual(L.suggestAccount(r2[1], t2, { rules: [{ keyword: '운송료', dir: 'out', account_code: '533' }] }, null).code, '533');
+  }
   console.log('불러오기 테스트 통과');
 })().catch((e) => { console.error(e); process.exit(1); });
