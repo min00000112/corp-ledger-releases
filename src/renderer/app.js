@@ -956,6 +956,7 @@ function employeeForm(e, onSaved) {
       <label class="f">직위<input id="em-pos" value="${esc(e.position || '')}"></label>
       <label class="f">입사일<input type="date" id="em-hire" value="${esc(e.hire_date || '')}"></label>
       <label class="f">퇴사일<input type="date" id="em-leave" value="${esc(e.leave_date || '')}"></label>
+      <label class="f">생년월일 (급여명세서)<input type="date" id="em-birth" value="${esc(e.birth || '')}"></label>
       <label class="f">공제대상 가족 수 (본인 포함)<input type="number" min="1" id="em-fam" value="${e.family || 1}"></label>
       <label class="f">그중 8~20세 자녀 수<input type="number" min="0" id="em-child" value="${e.children || 0}"></label>
       <label class="f">소득세 원천징수 비율<select id="em-rate">${[80, 100, 120].map((r) => `<option value="${r}" ${Number(e.tax_rate || 100) === r ? 'selected' : ''}>${r}%</option>`).join('')}</select></label>
@@ -964,6 +965,7 @@ function employeeForm(e, onSaved) {
       <label class="f">식대 (비과세 월 20만원까지)<input class="money" id="em-meal" value="${n('meal')}"></label>
       <label class="f">기타 비과세 (자가운전 등)<input class="money" id="em-nt" value="${n('other_nt')}"></label>
       <label class="f">4대보험 보수월액<input class="money" id="em-ins" value="${n('ins_base')}" placeholder="비우면 과세 급여"></label>
+      <label class="f" style="grid-column:span 2">과세 수당 계산 방법 (급여명세서에 표시)<input id="em-anote" value="${esc(e.allowance_note || '')}" placeholder="예: 직책수당 월 20만원 / 연장근로 10시간 × 15,000원"></label>
       <label class="f">재직<select id="em-act"><option value="1">재직</option><option value="0" ${e.active === 0 ? 'selected' : ''}>재직 안 함</option></select></label>
       <label class="f" style="grid-column:span 3">4대보험 적용
         <span><label><input type="checkbox" id="em-np" ${e.np_on === 0 ? '' : 'checked'}> 국민연금</label> &nbsp;
@@ -977,7 +979,7 @@ function employeeForm(e, onSaved) {
     await db('saveEmployee', { id: e.id, name: $('#em-name').value.trim(), code: $('#em-code').value.trim(), kind: $('#em-kind').value, position: $('#em-pos').value.trim(),
       hire_date: $('#em-hire').value, leave_date: $('#em-leave').value, family: Number($('#em-fam').value), children: Number($('#em-child').value), tax_rate: Number($('#em-rate').value),
       base: parseAmt($('#em-base').value), allowance: parseAmt($('#em-allow').value), meal: parseAmt($('#em-meal').value), other_nt: parseAmt($('#em-nt').value), ins_base: parseAmt($('#em-ins').value),
-      active: Number($('#em-act').value), np_on: $('#em-np').checked ? 1 : 0, hi_on: $('#em-hi').checked ? 1 : 0, ei_on: $('#em-ei').checked ? 1 : 0 });
+      active: Number($('#em-act').value), birth: $('#em-birth').value, allowance_note: $('#em-anote').value.trim(), np_on: $('#em-np').checked ? 1 : 0, hi_on: $('#em-hi').checked ? 1 : 0, ei_on: $('#em-ei').checked ? 1 : 0 });
     closeModal(); $('#modal-box').style.width = ''; toast('저장했습니다.'); onSaved && onSaved();
   });
   if (e.id) $('#em-del').onclick = () => safe(async () => { await db('deleteEmployee', e.id); closeModal(); $('#modal-box').style.width = ''; toast('삭제했습니다.'); onSaved && onSaved(); });
@@ -1016,7 +1018,27 @@ PAGES.payroll = async () => {
     if (run) {
       const er = run.lines.reduce((s, l) => s + l.er_np + l.er_hi + l.er_ltc + l.er_ei + l.er_ia, 0);
       $('#p-body').innerHTML = `<div class="card"><div class="toolbar"><span class="tag 수입">확정됨</span><span>지급일 ${run.pay_date} · 급여 전표 #${run.entry_id}${run.employer_entry_id ? ` · 회사부담분 전표 #${run.employer_entry_id} (${fmt(er)}원)` : ''}</span>
-        <span class="spacer"></span><button id="p-xls">엑셀 내보내기</button><button class="danger" id="p-undo">확정 취소</button></div>${table(run.lines, false)}</div>`;
+        <span class="spacer"></span><button class="primary" id="p-slip">급여명세서</button><button id="p-xls">엑셀 내보내기</button><button class="danger" id="p-undo">확정 취소</button></div>${table(run.lines, false)}</div>`;
+      $('#p-slip').onclick = () => {
+        openModal(`<h2>${st.y}년 ${st.m}월 급여명세서</h2><p class="muted">근로기준법에 따라 지급 항목, 공제 항목, 계산 방법이 들어간 임금명세서를 만듭니다. 직원별 생년월일과 수당 계산 방법은 직원등록에서 넣을 수 있습니다.</p>
+          <div style="max-height:300px;overflow:auto"><table><thead><tr><th><input type="checkbox" id="ps-all" checked></th><th>이름</th><th>사번</th><th class="num">실지급액</th></tr></thead><tbody>
+          ${run.lines.map((l) => `<tr><td><input type="checkbox" class="ps-ck" value="${l.employee_id}" checked></td><td>${esc(l.name)}</td><td class="muted">${esc(l.code || '')}</td><td class="num">${fmt(l.net)}</td></tr>`).join('')}</tbody></table></div>
+          <div class="toolbar" style="margin-top:14px"><button id="ps-prev">미리보기</button><button id="ps-print">인쇄</button><span class="spacer"></span><button id="ps-pdfs">직원별 PDF (폴더)</button><button class="primary" id="ps-pdf">PDF 한 파일로 저장</button></div>
+          <div class="toolbar"><span class="spacer"></span><button id="ps-close">닫기</button></div>`);
+        $('#ps-close').onclick = closeModal;
+        $('#ps-all').onchange = () => $$('.ps-ck').forEach((c) => { c.checked = $('#ps-all').checked; });
+        const go2 = (mode) => safe(async () => {
+          const ids = $$('.ps-ck').filter((c) => c.checked).map((c) => Number(c.value));
+          if (!ids.length) throw new Error('직원을 선택하세요.');
+          const r = await window.api.payslip({ ym: ym(), ids, mode });
+          if (r.error) throw new Error(r.error);
+          if (r.ok && (mode === 'pdf' || mode === 'pdfs')) toast(`급여명세서 ${r.ok}명을 저장했습니다.`);
+        });
+        $('#ps-prev').onclick = () => go2('preview');
+        $('#ps-print').onclick = () => go2('print');
+        $('#ps-pdf').onclick = () => go2('pdf');
+        $('#ps-pdfs').onclick = () => go2('pdfs');
+      };
       $('#p-undo').onclick = () => {
         openModal(`<h2>${ym()} 급여 확정 취소</h2><p>급여대장과 함께 만들어진 급여 전표 2건이 삭제됩니다. 다시 계산해서 확정할 수 있습니다.</p>
           <div class="toolbar"><span class="spacer"></span><button id="m-no">닫기</button><button class="primary" style="background:var(--bad);border-color:var(--bad)" id="m-yes">확정 취소</button></div>`);

@@ -164,6 +164,8 @@ class Ledger {
       hire_date TEXT, leave_date TEXT, family INTEGER DEFAULT 1, children INTEGER DEFAULT 0, base INTEGER DEFAULT 0, allowance INTEGER DEFAULT 0, meal INTEGER DEFAULT 0,
       other_nt INTEGER DEFAULT 0, ins_base INTEGER DEFAULT 0, np_on INTEGER DEFAULT 1, hi_on INTEGER DEFAULT 1, ei_on INTEGER DEFAULT 1, tax_rate INTEGER DEFAULT 100,
       active INTEGER DEFAULT 1, memo TEXT)`);
+    addCol('employees', 'birth', 'TEXT');
+    addCol('employees', 'allowance_note', 'TEXT');
     this.db.run(`CREATE TABLE IF NOT EXISTS payroll_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, ym TEXT UNIQUE, pay_date TEXT, entry_id INTEGER, employer_entry_id INTEGER,
       created_at TEXT DEFAULT (datetime('now','localtime')))`);
     this.db.run(`CREATE TABLE IF NOT EXISTS payroll_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER, employee_id INTEGER, base INTEGER, allowance INTEGER, meal INTEGER,
@@ -782,12 +784,13 @@ class Ledger {
   }
   saveEmployee(e) {
     if (!e.name) throw new Error('이름을 입력하세요.');
-    const f = ['name', 'code', 'kind', 'position', 'hire_date', 'leave_date', 'family', 'children', 'base', 'allowance', 'meal', 'other_nt', 'ins_base', 'np_on', 'hi_on', 'ei_on', 'tax_rate', 'active', 'memo'];
+    const f = ['name', 'code', 'kind', 'position', 'hire_date', 'leave_date', 'family', 'children', 'base', 'allowance', 'meal', 'other_nt', 'ins_base', 'np_on', 'hi_on', 'ei_on', 'tax_rate', 'active', 'memo', 'birth', 'allowance_note'];
     const v = {
       name: e.name, code: e.code || '', kind: e.kind === '임원' ? '임원' : '직원', position: e.position || '', hire_date: e.hire_date || '', leave_date: e.leave_date || '',
       family: Math.max(1, toInt(e.family) || 1), children: Math.max(0, toInt(e.children)), base: toInt(e.base), allowance: toInt(e.allowance), meal: toInt(e.meal), other_nt: toInt(e.other_nt),
       ins_base: toInt(e.ins_base), np_on: e.np_on === 0 || e.np_on === false ? 0 : 1, hi_on: e.hi_on === 0 || e.hi_on === false ? 0 : 1, ei_on: e.ei_on === 0 || e.ei_on === false ? 0 : 1,
       tax_rate: [80, 100, 120].includes(Number(e.tax_rate)) ? Number(e.tax_rate) : 100, active: e.active === 0 || e.active === false ? 0 : 1, memo: e.memo || '',
+      birth: e.birth || '', allowance_note: e.allowance_note || '',
     };
     return this.tx(() => {
       if (e.id) { this.run(`UPDATE employees SET ${f.map((k) => k + '=?').join(',')} WHERE id=?`, [...f.map((k) => v[k]), e.id]); return e.id; }
@@ -815,7 +818,7 @@ class Ledger {
   getPayroll(ym) {
     const run = this.get('SELECT * FROM payroll_runs WHERE ym=?', [ym]);
     if (!run) return null;
-    run.lines = this.all(`SELECT pl.*, e.name, e.code, e.kind, e.position, e.family, e.children FROM payroll_lines pl JOIN employees e ON e.id=pl.employee_id WHERE run_id=? ORDER BY e.code, e.id`, [run.id]);
+    run.lines = this.all(`SELECT pl.*, e.name, e.code, e.kind, e.position, e.family, e.children, e.birth, e.hire_date, e.ins_base, e.tax_rate, e.allowance_note FROM payroll_lines pl JOIN employees e ON e.id=pl.employee_id WHERE run_id=? ORDER BY e.code, e.id`, [run.id]);
     return run;
   }
   listPayrollRuns(year) {

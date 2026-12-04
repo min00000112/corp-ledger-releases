@@ -1,0 +1,21 @@
+const assert = require('assert');
+const { Ledger } = require('../src/db');
+const { payslipHtml, payslipItems } = require('../src/payslip');
+(async () => {
+  const l = await Ledger.open(null);
+  l.saveSettings({ company_name: '(주)테스트' });
+  const id = l.saveEmployee({ name: '홍길동', code: 'E01', base: 3000000, allowance: 200000, meal: 200000, family: 2, birth: '1990-01-02', allowance_note: '직책수당 월 20만원' });
+  l.savePayroll('2026-11', '2026-11-25', { [id]: { income_tax_override: 55550 } });
+  const run = l.getPayroll('2026-11');
+  const ln = run.lines[0];
+  const { pay, ded } = payslipItems(ln, '2026-11');
+  assert.deepStrictEqual(pay.map((x) => x.name), ['기본급', '과세 수당', '식대']);
+  assert.strictEqual(pay.reduce((s, x) => s + x.amount, 0), ln.gross);
+  assert.strictEqual(ded.reduce((s, x) => s + x.amount, 0), ln.deductions);
+  assert.ok(pay[1].basis.includes('직책수당'));
+  assert.ok(ded.find((x) => x.name === '국민연금').basis.includes('3,200,000원 × 4.75%'));
+  assert.strictEqual(ded.find((x) => x.name === '소득세').amount, 55550);
+  const html = payslipHtml(run, run.lines, l.getSettings());
+  for (const t of ['2026년 11월 급여명세서', '홍길동', '1990-01-02', '2026-11-25', '실지급액', '계산 방법', '(주)테스트', ln.net.toLocaleString('ko-KR')]) assert.ok(html.includes(t), t);
+  console.log('급여명세서 테스트 통과');
+})().catch((e) => { console.error(e); process.exit(1); });

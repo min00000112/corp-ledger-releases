@@ -8,6 +8,7 @@ const { exportWorkbook } = require('./excel');
 const { readTable } = require('./reader');
 const updater = require('./updater');
 const { ExternalBackup } = require('./backup');
+const { payslipHtml } = require('./payslip');
 
 let win, ledger;
 if (process.env.LEDGER_DATA_DIR) app.setPath('userData', process.env.LEDGER_DATA_DIR);
@@ -245,6 +246,52 @@ ipcMain.handle('restore', async () => {
     fs.writeFileSync(path.join(dir, `before-restore-${Date.now()}.sqlite`), ledger.exportBytes());
     ledger.replaceWith(fs.readFileSync(r.filePaths[0]));
     return { ok: r.filePaths[0] };
+  } catch (err) { return { error: err.message }; }
+});
+
+// ---------- 급여명세서: 미리보기·PDF·인쇄 ----------
+// opts: {ym, ids:[employee_id], mode:'preview'|'pdf'|'pdfs'|'print'}
+async function renderPayslip(html, show) {
+  const w = new BrowserWindow({ show: !!show, width: 900, height: 1000, title: '급여명세서', autoHideMenuBar: true,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false } });
+  w.setMenu(null);
+  await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  return w;
+}
+const pdfOf = async (html) => { const w = await renderPayslip(html, false); try { return await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { marginType: 'none' } }); } finally { w.destroy(); } };
+const fileSafe = (s) => String(s || '').replace(/[\\/:*?"<>|]/g, '_').trim();
+ipcMain.handle('payslip', async (_e, opts) => {
+  try {
+    ledger.reloadIfChanged();
+    const run = ledger.getPayroll(opts.ym);
+    if (!run) return { error: '확정한 급여대장이 없습니다.' };
+    const ids = new Set((opts.ids || []).map(Number));
+    const lines = run.lines.filter((l) => !ids.size || ids.has(l.employee_id));
+    if (!lines.length) return { error: '직원을 선택하세요.' };
+    const company = ledger.getSettings();
+    const [y, m] = opts.ym.split('-');
+    if (opts.mode === 'preview') { await renderPayslip(payslipHtml(run, lines, company), true); return { ok: true }; }
+    if (opts.mode === 'print') {
+      const w = await renderPayslip(payslipHtml(run, lines, company), false);
+      return await new Promise((res) => w.webContents.print({ silent: false, printBackground: true }, (ok, why) => { w.destroy(); res(ok ? { ok: true } : why === 'cancelled' ? { canceled: true } : { error: `인쇄하지 못했습니다 (${why})` }); }));
+    }
+    if (opts.mode === 'pdfs') {
+      const r = await dialog.showOpenDialog(win, { title: '직원별 급여명세서 PDF를 저장할 폴더', properties: ['openDirectory', 'createDirectory'] });
+      if (r.canceled || !r.filePaths[0]) return { canceled: true };
+      for (const l of lines) {
+        const f = path.join(r.filePaths[0], `${y}년${m}월_급여명세서_${fileSafe(l.name)}${l.code ? '_' + fileSafe(l.code) : ''}.pdf`);
+        fs.writeFileSync(f, await pdfOf(payslipHtml(run, [l], company)));
+      }
+      shell.openPath(r.filePaths[0]);
+      return { ok: lines.length };
+    }
+    const r = await dialog.showSaveDialog(win, {
+      defaultPath: path.join(app.getPath('documents'), `${y}년${m}월_급여명세서${lines.length === 1 ? '_' + fileSafe(lines[0].name) : ''}.pdf`),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    if (r.canceled) return { canceled: true };
+    fs.writeFileSync(r.filePath, await pdfOf(payslipHtml(run, lines, company)));
+    shell.openPath(r.filePath);
+    return { ok: lines.length };
   } catch (err) { return { error: err.message }; }
 });
 

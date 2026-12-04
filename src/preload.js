@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
   switchCompany: (id) => ipcRenderer.invoke('company-switch', id),
   deleteCompany: (id) => ipcRenderer.invoke('company-delete', id),
   openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
+  payslip: (opts) => ipcRenderer.invoke('payslip', opts),
   location: () => ipcRenderer.invoke('location-get'),
   browseLocation: () => ipcRenderer.invoke('location-browse'),
   setLocation: (dir) => ipcRenderer.invoke('location-set', dir),
