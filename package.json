@@ -1,0 +1,54 @@
+{
+  "name": "corp-ledger",
+  "productName": "법인장부",
+  "version": "1.3.1",
+  "description": "법인 복식부기 회계 프로그램",
+  "main": "src/main.js",
+  "author": "corp-ledger",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/db.test.js && node test/import.test.js && node test/payroll.test.js",
+    "dist:win": "NSIS_NO_WINE=1 electron-builder --win nsis --x64 --publish never"
+  },
+  "build": {
+    "appId": "kr.local.corpledger",
+    "productName": "법인장부",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/sql.js/dist/sql-wasm.wasm"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "CorpLedger-Setup-${version}.${ext}",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "min00000112",
+        "repo": "corp-ledger-releases",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "exceljs": "^4.4.0",
+    "sql.js": "^1.17.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}

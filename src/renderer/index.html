@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:" />
+  <title>법인장부</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><div class="logo">장</div><div><b>법인장부</b><small id="company-label">복식부기</small><small class="muted" style="display:block;font-size:10px">회사 전환 ▾</small></div></div>
+    <nav id="nav">
+      <a data-page="dashboard">대시보드</a>
+      <div class="nav-sec">전표입력</div>
+      <a data-page="journal">일반전표입력</a>
+      <a data-page="sales">매입매출전표입력</a>
+      <a data-page="quick">간편 수입·지출 입력</a>
+      <a data-page="import">엑셀 불러오기</a>
+      <div class="nav-sec">장부관리</div>
+      <a data-page="pledger">거래처원장</a>
+      <a data-page="ledger">계정별원장</a>
+      <a data-page="cashbook">현금출납장</a>
+      <a data-page="daily">일계표·월계표</a>
+      <a data-page="entries">분개장</a>
+      <a data-page="salesbook">매입매출장</a>
+      <a data-page="aging">채권·채무 관리</a>
+      <div class="nav-sec">결산/재무제표</div>
+      <a data-page="trial">합계잔액시산표</a>
+      <a data-page="balance">재무상태표</a>
+      <a data-page="income">손익계산서</a>
+      <a data-page="stats">통계</a>
+      <a data-page="corptax">법인세 예상</a>
+      <div class="nav-sec">급여·원천세</div>
+      <a data-page="employees">직원등록</a>
+      <a data-page="payroll">급여대장</a>
+      <a data-page="withholding">원천세 집계</a>
+      <div class="nav-sec">부가가치</div>
+      <a data-page="vatreturn">부가세신고서 집계</a>
+      <a data-page="vat">세금계산서합계표·정리분개</a>
+      <div class="nav-sec">기초정보관리</div>
+      <a data-page="settings">회사등록·백업</a>
+      <a data-page="partners">거래처등록</a>
+      <a data-page="accounts">계정과목등록</a>
+    </nav>
+  </aside>
+  <main id="main"></main>
+  <div id="toast"></div>
+  <div id="tooltip" class="tooltip"></div>
+  <div id="modal" class="modal hidden"><div class="modal-box" id="modal-box"></div></div>
+  <script src="import-logic.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
