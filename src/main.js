@@ -7,6 +7,7 @@ const { GROUPS } = require('./accounts');
 const { exportWorkbook } = require('./excel');
 const { readTable } = require('./reader');
 const updater = require('./updater');
+const { ExternalBackup } = require('./backup');
 
 let win, ledger;
 if (process.env.LEDGER_DATA_DIR) app.setPath('userData', process.env.LEDGER_DATA_DIR);
@@ -32,6 +33,12 @@ function saveRegistry() {
 }
 const currentCompany = () => reg.list.find((c) => c.id === reg.current);
 const dbPath = () => path.join(dataDir(), currentCompany().file);
+let extBackup = null;
+const getExtBackup = () => extBackup || (extBackup = new ExternalBackup({
+  configPath: path.join(dataDir(), 'backup.json'),
+  companies: () => reg.list.map((c) => ({ id: c.id, name: c.name, file: path.join(dataDir(), c.file) })),
+  beforeCopy: () => { if (ledger) ledger.save(); },
+}));
 
 function autoBackup() {
   // 회사별로 하루 1회 자동 백업 (회사마다 최근 30개 보관)
@@ -123,6 +130,23 @@ ipcMain.handle('backup', async () => {
   return { ok: r.filePath };
 });
 
+// 지정 폴더 자동 백업
+ipcMain.handle('backup-config', () => ({ ...getExtBackup().get(), dataBackupDir: path.join(dataDir(), 'backups') }));
+ipcMain.handle('backup-config-set', (_e, patch) => getExtBackup().set(patch || {}));
+ipcMain.handle('backup-choose-folder', async () => {
+  const r = await dialog.showOpenDialog(win, { title: '백업 파일을 저장할 폴더', properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  getExtBackup().set({ folder: r.filePaths[0] });
+  return { ok: getExtBackup().run('폴더 지정') };
+});
+ipcMain.handle('backup-run-now', () => getExtBackup().run('지금 백업'));
+ipcMain.handle('backup-open-folder', () => {
+  const c = getExtBackup().get();
+  if (!c.folder) return { error: '백업 폴더가 지정되지 않았습니다.' };
+  const p = path.join(c.folder, '법인장부 백업');
+  return shell.openPath(fs.existsSync(p) ? p : c.folder);
+});
+
 ipcMain.handle('restore', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: '법인장부 백업', extensions: ['sqlite', 'db'] }] });
   if (r.canceled || !r.filePaths[0]) return { canceled: true };
@@ -193,7 +217,13 @@ ipcMain.handle('update-install', () => updater.install());
 
 app.whenReady().then(async () => {
   await createWindow();
+  const daily = getExtBackup().runDailyIfDue();
+  if (daily && daily.error) win.webContents.once('did-finish-load', () => win.webContents.send('backup-failed', daily.error));
   updater.init({ getWin: () => win, beforeInstall: () => { if (ledger) ledger.save(); } });
 });
-app.on('before-quit', () => { try { if (ledger) ledger.save(); } catch { /* 무시 */ } });
+let exitBackupDone = false;
+app.on('before-quit', () => {
+  try { if (ledger) ledger.save(); } catch { /* 무시 */ }
+  if (!exitBackupDone) { exitBackupDone = true; try { getExtBackup().runOnExit(); } catch { /* 종료는 막지 않음 */ } }
+});
 app.on('window-all-closed', () => app.quit());

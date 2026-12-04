@@ -1683,8 +1683,15 @@ PAGES.settings = async () => {
       </div><div class="toolbar" style="margin-top:14px"><span class="spacer"></span><button class="primary" id="s-save">저장</button></div></div>
     <div class="card"><h2>여러 회사 관리</h2><p>회사마다 장부 파일이 따로 저장됩니다. 왼쪽 위 회사 이름을 눌러도 회사를 바꿀 수 있습니다.</p>
       <div class="toolbar"><button class="primary" id="s-company">회사 전환·추가</button></div></div>
+    <div class="card"><h2>자동 백업 폴더</h2>
+      <p>USB·외장 하드·NAS나 OneDrive·구글 드라이브·네이버 MYBOX 폴더를 지정하면, 모든 회사의 장부를 그 폴더에 자동으로 저장합니다. PC가 고장 나도 장부를 살릴 수 있습니다.</p>
+      <div class="toolbar"><input id="bk-folder" readonly placeholder="지정된 폴더 없음" style="flex:1"><button class="primary" id="bk-choose">폴더 지정</button></div>
+      <div class="toolbar"><label><input type="checkbox" id="bk-daily"> 켤 때 하루 한 번</label><label><input type="checkbox" id="bk-exit"> 끌 때마다</label>
+        <label class="row">회사마다 최근 <input type="number" id="bk-keep" min="1" max="365" style="width:70px"> 개 보관</label>
+        <span class="spacer"></span><button id="bk-now">지금 백업</button><button id="bk-open">백업 폴더 열기</button></div>
+      <p id="bk-last" class="muted"></p></div>
     <div class="card"><h2>백업·복원</h2>
-      <p>프로그램을 켤 때마다 하루 한 번 자동 백업이 만들어지고 최근 30개가 보관됩니다. 중요한 작업 전후에는 수동 백업을 외장 드라이브나 클라우드 폴더에 저장해 두세요.</p>
+      <p>지정 폴더와 별개로, 프로그램을 켤 때마다 하루 한 번 이 PC의 데이터 폴더(backups)에도 자동 백업이 만들어지고 최근 30개가 보관됩니다. 백업 파일을 원하는 곳에 따로 저장하거나, 백업 파일로 되돌릴 수 있습니다.</p>
       <div class="toolbar"><button class="primary" id="s-backup">지금 백업 파일 저장</button><button id="s-restore">백업에서 복원</button><button id="s-folder">데이터 폴더 열기</button></div>
       <p class="muted">데이터 파일: ${esc(S.meta.dbPath)}</p></div>
     <div class="card"><h2>프로그램 업데이트</h2><p>현재 버전 ${esc(S.meta.version)}. 프로그램을 켤 때마다 새 버전을 확인하고 자동으로 받아 둡니다.</p>
@@ -1700,6 +1707,26 @@ PAGES.settings = async () => {
   $('#s-restore').onclick = async () => { const r = await window.api.restore(); if (r.error) toast(r.error, true); else if (r.ok) { await loadRefs(); toast('복원했습니다.'); go('dashboard'); } };
   $('#s-folder').onclick = () => window.api.openDataFolder();
   $('#s-company').onclick = companySwitcher;
+  const bkShow = (c) => {
+    $('#bk-folder').value = c.folder || ''; $('#bk-daily').checked = !!c.daily; $('#bk-exit').checked = !!c.onExit; $('#bk-keep').value = c.keep || 30;
+    ['bk-now', 'bk-open'].forEach((id) => { $('#' + id).disabled = !c.folder; });
+    const l = c.last;
+    $('#bk-last').innerHTML = !c.folder ? '폴더를 지정하면 바로 첫 백업을 합니다.' : !l ? '아직 백업하지 않았습니다.'
+      : `마지막 백업: ${esc(new Date(l.time).toLocaleString('ko-KR'))} (${esc(l.reason || '')}) · ${l.ok ? esc(l.message) : `<span class="neg">실패: ${esc(l.message)}</span>`}`;
+  };
+  const bkReload = async () => bkShow(await window.api.backupConfig());
+  bkReload();
+  const bkSet = (patch) => safe(async () => { bkShow(await window.api.setBackupConfig(patch)); });
+  $('#bk-daily').onchange = () => bkSet({ daily: $('#bk-daily').checked });
+  $('#bk-exit').onchange = () => bkSet({ onExit: $('#bk-exit').checked });
+  $('#bk-keep').onchange = () => bkSet({ keep: Number($('#bk-keep').value) });
+  $('#bk-choose').onclick = () => safe(async () => {
+    const r = await window.api.chooseBackupFolder(); if (r.canceled) return;
+    await bkReload(); const l = (await window.api.backupConfig()).last;
+    if (l && l.ok) toast('폴더를 지정하고 첫 백업을 했습니다.'); else toast('백업에 실패했습니다: ' + (l ? l.message : ''), true);
+  });
+  $('#bk-now').onclick = () => safe(async () => { const r = await window.api.runBackupNow(); await bkReload(); if (r.error) throw new Error(r.error); toast('백업했습니다.'); });
+  $('#bk-open').onclick = () => window.api.openBackupFolder();
   const showUpd = (st) => { if (!$('#s-upd-msg')) return; $('#s-upd-msg').textContent = st.message || ''; $('#s-upd-go').style.display = st.status === 'ready' ? '' : 'none'; };
   window.api.updateStatus().then(showUpd);
   $('#s-upd').onclick = async () => showUpd(await window.api.checkUpdate());
@@ -1720,9 +1747,16 @@ PAGES.settings = async () => {
 };
 
 // ---------------- 시작 ----------------
+window.api.onBackupFailed((m) => toast('자동 백업 실패: ' + m, true));
 window.api.onUpdateStatus((st) => {
   if (S.onUpdate) S.onUpdate(st);
-  if (st.status === 'downloading' && st.percent === undefined) toast(st.message);
+  // 사이드바 아래에 업데이트 진행 상황 표시
+  let bar = document.getElementById('upd-bar');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'upd-bar'; bar.style.cssText = 'position:fixed;left:0;bottom:0;width:195px;padding:8px 12px;font-size:12px;background:#1d4ed8;color:#fff;cursor:pointer;display:none;z-index:50'; bar.onclick = () => go('settings'); document.body.appendChild(bar); }
+  const show = st.status === 'downloading' || st.status === 'ready';
+  bar.style.display = show ? '' : 'none';
+  bar.textContent = st.status === 'ready' ? `새 버전 ${st.version || ''} 준비됨 · 눌러서 재시작` : `업데이트 받는 중${st.percent !== undefined ? ` ${Math.round(st.percent)}%` : '…'}`;
+  if (st.status === 'ready') bar.onclick = () => window.api.installUpdate();
 });
 (async () => {
   S.meta = await window.api.meta();

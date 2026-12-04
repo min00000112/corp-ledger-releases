@@ -22,13 +22,20 @@ function init(opts) {
   getWin = opts.getWin; beforeInstall = opts.beforeInstall || beforeInstall;
   if (!supported()) return;
   ({ autoUpdater: updater } = require('electron-updater'));
+  // 문제 확인용 기록: %APPDATA%\corp-ledger\update.log (최근 200KB)
+  const logFile = path.join(app.getPath('userData'), 'update.log');
+  const log = (lv) => (...a) => { try {
+    if (fs.existsSync(logFile) && fs.statSync(logFile).size > 200000) fs.renameSync(logFile, logFile + '.old');
+    fs.appendFileSync(logFile, `${new Date().toISOString()} [${lv}] ${a.map((x) => (x && x.stack) || String(x)).join(' ')}\n`);
+  } catch { /* 기록 실패는 무시 */ } };
+  updater.logger = { info: log('info'), warn: log('warn'), error: log('error'), debug: () => {} };
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
   updater.on('checking-for-update', () => send('checking', '업데이트 확인 중…'));
   updater.on('update-not-available', () => send('latest', `최신 버전입니다. (${app.getVersion()})`));
   updater.on('update-available', (i) => send('downloading', `새 버전 ${i.version}을 받는 중입니다…`, { version: i.version }));
   updater.on('download-progress', (p) => send('downloading', `새 버전을 받는 중입니다… ${Math.round(p.percent)}%`, { percent: p.percent }));
-  updater.on('error', (e) => send('error', '업데이트 확인에 실패했습니다. 인터넷 연결을 확인하세요.', { detail: String(e && e.message || e) }));
+  updater.on('error', (e) => send('error', `업데이트 확인에 실패했습니다: ${String(e && e.message || e).split('\n')[0].slice(0, 160)}`, { detail: String(e && e.message || e) }));
   updater.on('update-downloaded', async (i) => {
     send('ready', `새 버전 ${i.version}이 준비됐습니다. 프로그램을 다시 시작하면 적용됩니다.`, { version: i.version });
     const w = getWin();
