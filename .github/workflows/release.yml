@@ -1,7 +1,10 @@
 name: release
+# main에 올라온 package.json 버전으로 릴리스를 만든다. 같은 버전의 릴리스가 이미 있으면 건너뛴다.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['package.json', 'src/**', 'package-lock.json', '.github/workflows/**']
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:

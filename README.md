@@ -43,7 +43,7 @@ Windows용 데스크톱 회계 프로그램입니다. 인터넷 연결 없이 PC
 npm install
 npm start          # 실행
 npm test           # 회계 로직 테스트
-# 릴리스: package.json 버전을 올리고 v<버전> 태그를 푸시하면
+# 릴리스: package.json 버전을 올려 main에 푸시하면
 # GitHub Actions가 Windows 설치 파일을 만들어 Releases에 올립니다.
 ```
 구성: Electron + SQLite(sql.js, 네이티브 모듈 없음) + ExcelJS. 회계 로직은 `src/db.js`, 화면은 `src/renderer/`.
