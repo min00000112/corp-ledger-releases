@@ -35,6 +35,9 @@ function payslipItems(l, ym) {
   return { pay, ded };
 }
 
+// 도장: 회사등록에 등록한 이미지 (data:image/png 만 허용)
+const seal = (c) => (c.seal_image && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(c.seal_image) && c.seal_on_payslip !== '0' ? `<img class="seal" src="${c.seal_image}" alt="">` : '');
+
 function slip(l, run, company) {
   const [y, m] = run.ym.split('-');
   const { pay, ded } = payslipItems(l, run.ym);
@@ -56,6 +59,7 @@ function slip(l, run, company) {
   <h2>계산 방법</h2>
   <table class="basis"><thead><tr><th style="width:22%">항목</th><th>산출 근거</th><th style="width:18%">금액</th></tr></thead>
     <tbody>${[...pay, ...ded].map((it) => `<tr><td>${esc(it.name)}</td><td>${esc(it.basis)}</td><td class="n">${won(it.amount)}</td></tr>`).join('')}</tbody></table>
+  <div class="sign">${esc(company.company_name || '')} &nbsp; 대표 ${esc(company.ceo || '')} <span class="in">(인)${seal(company)}</span></div>
   <p class="foot">※ 근로기준법 제48조 제2항에 따라 교부하는 임금명세서입니다.<br>※ 4대보험은 ${y}년 요율을 적용했습니다. 문의 사항은 담당자에게 연락하세요.</p>
 </section>`;
 }
@@ -80,6 +84,9 @@ function payslipHtml(run, lines, company) {
   .net { display: flex; justify-content: space-between; align-items: center; border: 2px solid #111; border-top: none; padding: 10px 12px; font-size: 15px; }
   .net b { font-size: 18px; }
   .basis td { font-size: 11px; }
+  .sign { margin-top: 26px; text-align: right; font-size: 14px; padding-right: 46px; }
+  .sign .in { position: relative; display: inline-block; margin-left: 6px; color: #666; }
+  .sign .seal { position: absolute; width: 64px; height: 64px; left: 50%; top: 50%; transform: translate(-50%, -50%); object-fit: contain; opacity: .92; }
   .foot { margin-top: 14px; color: #444; font-size: 11px; line-height: 1.6; }
   @media screen { body { background: #e9ecef; } .page { background: #fff; width: 210mm; min-height: 270mm; margin: 12px auto; padding: 14mm; box-shadow: 0 1px 4px rgba(0,0,0,.15); } }
 </style></head><body>${lines.map((l) => slip(l, run, company)).join('\n')}</body></html>`;

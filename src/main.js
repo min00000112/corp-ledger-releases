@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Ledger, VAT_CODES } = require('./db');
@@ -248,6 +248,34 @@ ipcMain.handle('restore', async () => {
     return { ok: r.filePaths[0] };
   } catch (err) { return { error: err.message }; }
 });
+
+// ---------- 회사 도장 이미지 (회사 장부 안에 저장) ----------
+// 흰 배경은 투명하게 바꾸고 최대 360px로 줄여 PNG data URL로 저장
+function sealDataUrl(file) {
+  let img = nativeImage.createFromPath(file);
+  if (img.isEmpty()) throw new Error('이미지를 읽지 못했습니다. PNG 또는 JPG 파일을 고르세요.');
+  const { width, height } = img.getSize();
+  const max = 360;
+  if (Math.max(width, height) > max) img = img.resize(width >= height ? { width: max, quality: 'best' } : { height: max, quality: 'best' });
+  const sz = img.getSize();
+  const bmp = Buffer.from(img.toBitmap()); // BGRA
+  for (let i = 0; i < bmp.length; i += 4) {
+    const b = bmp[i], g = bmp[i + 1], r = bmp[i + 2];
+    const minC = Math.min(r, g, b);
+    if (minC > 235) bmp[i + 3] = 0; // 거의 흰색 → 투명
+    else if (minC > 200) bmp[i + 3] = Math.min(bmp[i + 3], Math.round((235 - minC) / 35 * 255)); // 경계 부드럽게
+  }
+  return 'data:image/png;base64,' + nativeImage.createFromBitmap(bmp, { width: sz.width, height: sz.height }).toPNG().toString('base64');
+}
+ipcMain.handle('seal-choose', async () => {
+  const r = await dialog.showOpenDialog(win, { title: '회사 도장 이미지', properties: ['openFile'], filters: [{ name: '이미지', extensions: ['png', 'jpg', 'jpeg', 'bmp'] }] });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  try {
+    ledger.reloadIfChanged();
+    return { ok: ledger.saveSettings({ seal_image: sealDataUrl(r.filePaths[0]), seal_on_payslip: '1' }) };
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('seal-clear', () => { ledger.reloadIfChanged(); return { ok: ledger.saveSettings({ seal_image: '' }) }; });
 
 // ---------- 급여명세서: 미리보기·PDF·인쇄 ----------
 // opts: {ym, ids:[employee_id], mode:'preview'|'pdf'|'pdfs'|'print'}

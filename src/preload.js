@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('api', {
   deleteCompany: (id) => ipcRenderer.invoke('company-delete', id),
   openDataFolder: () => ipcRenderer.invoke('open-data-folder'),
   payslip: (opts) => ipcRenderer.invoke('payslip', opts),
+  chooseSeal: () => ipcRenderer.invoke('seal-choose'),
+  clearSeal: () => ipcRenderer.invoke('seal-clear'),
   location: () => ipcRenderer.invoke('location-get'),
   browseLocation: () => ipcRenderer.invoke('location-browse'),
   setLocation: (dir) => ipcRenderer.invoke('location-set', dir),

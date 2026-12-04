@@ -1702,7 +1702,11 @@ PAGES.settings = async () => {
       <label class="f">대표자<input id="s-ceo" value="${esc(s.ceo)}"></label>
       <label class="f span2">주소<input id="s-addr" value="${esc(s.address)}"></label>
       <label class="f">회계연도 시작 월<select id="s-fy">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${String(i + 1) === String(s.fiscal_start_month) ? 'selected' : ''}>${i + 1}월</option>`).join('')}</select></label>
-      </div><div class="toolbar" style="margin-top:14px"><span class="spacer"></span><button class="primary" id="s-save">저장</button></div></div>
+      </div>
+      <div class="toolbar" style="margin-top:14px;align-items:center"><div id="s-seal-box" style="width:72px;height:72px;border:1px dashed #cfd4dc;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#999;font-size:11px;background:#fff"></div>
+        <div><b>회사 도장</b><div class="muted" style="font-size:12px">급여명세서의 "(인)" 자리에 찍힙니다. 흰 배경은 자동으로 투명하게 바뀝니다.</div>
+        <div class="toolbar" style="margin:6px 0 0"><button id="s-seal">도장 이미지 등록</button><button id="s-seal-del">삭제</button><label><input type="checkbox" id="s-seal-on"> 급여명세서에 찍기</label></div></div>
+        <span class="spacer"></span><button class="primary" id="s-save">저장</button></div></div>
     <div class="card"><h2>여러 회사 관리</h2><p>회사마다 장부 파일이 따로 저장됩니다. 왼쪽 위 회사 이름을 눌러도 회사를 바꿀 수 있습니다.</p>
       <div class="toolbar"><button class="primary" id="s-company">회사 전환·추가</button></div></div>
     <div class="card"><h2>장부 저장 위치 (여러 PC에서 함께 쓰기)</h2>
@@ -1734,6 +1738,16 @@ PAGES.settings = async () => {
   $('#s-restore').onclick = async () => { const r = await window.api.restore(); if (r.error) toast(r.error, true); else if (r.ok) { await loadRefs(); toast('복원했습니다.'); go('dashboard'); } };
   $('#s-folder').onclick = () => window.api.openDataFolder();
   $('#s-company').onclick = companySwitcher;
+  const sealShow = () => {
+    const img = S.settings.seal_image;
+    $('#s-seal-box').innerHTML = img ? `<img src="${esc(img)}" style="max-width:66px;max-height:66px">` : '없음';
+    $('#s-seal-del').disabled = !img; $('#s-seal-on').disabled = !img;
+    $('#s-seal-on').checked = !!img && S.settings.seal_on_payslip !== '0';
+  };
+  sealShow();
+  $('#s-seal').onclick = () => safe(async () => { const r = await window.api.chooseSeal(); if (r.canceled) return; if (r.error) throw new Error(r.error); S.settings = r.ok; sealShow(); toast('도장을 등록했습니다.'); });
+  $('#s-seal-del').onclick = () => safe(async () => { const r = await window.api.clearSeal(); S.settings = r.ok; sealShow(); toast('도장을 삭제했습니다.'); });
+  $('#s-seal-on').onchange = () => safe(async () => { S.settings = await db('saveSettings', { seal_on_payslip: $('#s-seal-on').checked ? '1' : '0' }); });
   const locShow = async () => {
     const l = await window.api.location();
     $('#loc-now').innerHTML = l.shared ? `지금 장부 폴더: <b>${esc(l.dataDir)}</b> (공유 폴더). 다른 PC에서 저장한 내용은 화면을 옮기거나 저장할 때 자동으로 반영됩니다. 이 폴더가 있는 PC가 꺼져 있으면 장부를 열 수 없습니다.`
