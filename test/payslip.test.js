@@ -16,6 +16,6 @@ const { payslipHtml, payslipItems } = require('../src/payslip');
   assert.ok(ded.find((x) => x.name === '국민연금').basis.includes('3,200,000원 × 4.75%'));
   assert.strictEqual(ded.find((x) => x.name === '소득세').amount, 55550);
   const html = payslipHtml(run, run.lines, l.getSettings());
-  for (const t of ['2026년 11월 급여명세서', '홍길동', '1990-01-02', '2026-11-25', '실지급액', '계산 방법', '(주)테스트', ln.net.toLocaleString('ko-KR')]) assert.ok(html.includes(t), t);
+  for (const t of ['2026년 11월 급여 명세서', '홍길동', '1990-01-02', '2026-11-25', '차인지급액', '계산 방법', '㈜ 테 스 트', ln.net.toLocaleString('ko-KR')]) assert.ok(html.includes(t), t);
   console.log('급여명세서 테스트 통과');
 })().catch((e) => { console.error(e); process.exit(1); });

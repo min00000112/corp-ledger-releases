@@ -132,7 +132,7 @@ const METHODS = ['getSettings', 'saveSettings', 'listAccounts', 'saveAccount', '
   'buildSalesEntry', 'saveSalesEntry', 'salesBook', 'vatReturn', 'partnerBalances', 'dailySummary',
   'importHints', 'importCheck', 'saveImport',
   'listEmployees', 'saveEmployee', 'deleteEmployee', 'payrollPreview', 'getPayroll', 'listPayrollRuns', 'savePayroll', 'deletePayroll',
-  'withholdingSummary', 'corporateTaxEstimate', 'createCorporateTaxEntry', 'aging'];
+  'withholdingSummary', 'setPayslipNote', 'corporateTaxEstimate', 'createCorporateTaxEntry', 'aging'];
 
 ipcMain.handle('db', async (_e, method, args) => {
   if (!METHODS.includes(method)) return { error: '허용되지 않은 요청' };

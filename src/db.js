@@ -166,11 +166,14 @@ class Ledger {
       active INTEGER DEFAULT 1, memo TEXT)`);
     addCol('employees', 'birth', 'TEXT');
     addCol('employees', 'allowance_note', 'TEXT');
+    addCol('employees', 'allowance_name', 'TEXT');
+    addCol('employees', 'other_nt_name', 'TEXT');
     this.db.run(`CREATE TABLE IF NOT EXISTS payroll_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, ym TEXT UNIQUE, pay_date TEXT, entry_id INTEGER, employer_entry_id INTEGER,
       created_at TEXT DEFAULT (datetime('now','localtime')))`);
     this.db.run(`CREATE TABLE IF NOT EXISTS payroll_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER, employee_id INTEGER, base INTEGER, allowance INTEGER, meal INTEGER,
       other_nt INTEGER, gross INTEGER, non_tax INTEGER, taxable INTEGER, np INTEGER, hi INTEGER, ltc INTEGER, ei INTEGER, income_tax INTEGER, local_tax INTEGER,
       deductions INTEGER, net INTEGER, er_np INTEGER, er_hi INTEGER, er_ltc INTEGER, er_ei INTEGER, er_ia INTEGER)`);
+    addCol('payroll_lines', 'note', 'TEXT');
     addCol('entries', 'vat_code', 'TEXT');
     addCol('entries', 'item', 'TEXT');
     addCol('entries', 'qty', 'REAL');
@@ -784,13 +787,13 @@ class Ledger {
   }
   saveEmployee(e) {
     if (!e.name) throw new Error('이름을 입력하세요.');
-    const f = ['name', 'code', 'kind', 'position', 'hire_date', 'leave_date', 'family', 'children', 'base', 'allowance', 'meal', 'other_nt', 'ins_base', 'np_on', 'hi_on', 'ei_on', 'tax_rate', 'active', 'memo', 'birth', 'allowance_note'];
+    const f = ['name', 'code', 'kind', 'position', 'hire_date', 'leave_date', 'family', 'children', 'base', 'allowance', 'meal', 'other_nt', 'ins_base', 'np_on', 'hi_on', 'ei_on', 'tax_rate', 'active', 'memo', 'birth', 'allowance_note', 'allowance_name', 'other_nt_name'];
     const v = {
       name: e.name, code: e.code || '', kind: e.kind === '임원' ? '임원' : '직원', position: e.position || '', hire_date: e.hire_date || '', leave_date: e.leave_date || '',
       family: Math.max(1, toInt(e.family) || 1), children: Math.max(0, toInt(e.children)), base: toInt(e.base), allowance: toInt(e.allowance), meal: toInt(e.meal), other_nt: toInt(e.other_nt),
       ins_base: toInt(e.ins_base), np_on: e.np_on === 0 || e.np_on === false ? 0 : 1, hi_on: e.hi_on === 0 || e.hi_on === false ? 0 : 1, ei_on: e.ei_on === 0 || e.ei_on === false ? 0 : 1,
       tax_rate: [80, 100, 120].includes(Number(e.tax_rate)) ? Number(e.tax_rate) : 100, active: e.active === 0 || e.active === false ? 0 : 1, memo: e.memo || '',
-      birth: e.birth || '', allowance_note: e.allowance_note || '',
+      birth: e.birth || '', allowance_note: e.allowance_note || '', allowance_name: e.allowance_name || '', other_nt_name: e.other_nt_name || '',
     };
     return this.tx(() => {
       if (e.id) { this.run(`UPDATE employees SET ${f.map((k) => k + '=?').join(',')} WHERE id=?`, [...f.map((k) => v[k]), e.id]); return e.id; }
@@ -818,8 +821,17 @@ class Ledger {
   getPayroll(ym) {
     const run = this.get('SELECT * FROM payroll_runs WHERE ym=?', [ym]);
     if (!run) return null;
-    run.lines = this.all(`SELECT pl.*, e.name, e.code, e.kind, e.position, e.family, e.children, e.birth, e.hire_date, e.ins_base, e.tax_rate, e.allowance_note FROM payroll_lines pl JOIN employees e ON e.id=pl.employee_id WHERE run_id=? ORDER BY e.code, e.id`, [run.id]);
+    run.lines = this.all(`SELECT pl.*, e.name, e.code, e.kind, e.position, e.family, e.children, e.birth, e.hire_date, e.ins_base, e.tax_rate, e.allowance_note, e.allowance_name, e.other_nt_name FROM payroll_lines pl JOIN employees e ON e.id=pl.employee_id WHERE run_id=? ORDER BY e.code, e.id`, [run.id]);
     return run;
+  }
+  // 급여명세서 "상세 내역" (직원·월마다)
+  setPayslipNote(ym, employeeId, note) {
+    return this.tx(() => {
+      const run = this.get('SELECT id FROM payroll_runs WHERE ym=?', [ym]);
+      if (!run) throw new Error('확정한 급여대장이 없습니다.');
+      this.run('UPDATE payroll_lines SET note=? WHERE run_id=? AND employee_id=?', [String(note || ''), run.id, employeeId]);
+      return true;
+    });
   }
   listPayrollRuns(year) {
     return this.all(`SELECT r.*, COUNT(l.id) AS cnt, SUM(l.gross) AS gross, SUM(l.net) AS net, SUM(l.income_tax) AS income_tax
