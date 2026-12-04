@@ -21,7 +21,11 @@ jobs:
         run: |
           v=$(node -p "require('./package.json').version")
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          if gh release view "v$v" >/dev/null 2>&1; then echo "exists=1" >> "$GITHUB_OUTPUT"; echo "v$v 릴리스가 이미 있어 건너뜁니다."; fi
+          if gh release view "v$v" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx latest.yml; then
+            echo "exists=1" >> "$GITHUB_OUTPUT"; echo "v$v 릴리스가 이미 있어 건너뜁니다."
+          elif gh release view "v$v" >/dev/null 2>&1; then
+            echo "partial=1" >> "$GITHUB_OUTPUT"; echo "v$v 릴리스에 파일이 빠져 있어 다시 올립니다."
+          fi
       - uses: actions/setup-node@v4
         if: steps.ver.outputs.exists != '1'
         with:
@@ -33,6 +37,8 @@ jobs:
       - if: steps.ver.outputs.exists != '1'
         run: |
           v=${{ steps.ver.outputs.version }}
+          files=("dist/CorpLedger-Setup-$v.exe" "dist/CorpLedger-Setup-$v.exe.blockmap" dist/latest.yml)
+          if [ "${{ steps.ver.outputs.partial }}" = 1 ]; then gh release upload "v$v" "${files[@]}" --clobber; exit 0; fi
           gh release create "v$v" --target "$GITHUB_SHA" --title "법인장부 $v" \
             --notes "설치: CorpLedger-Setup-$v.exe 를 받아 실행하세요. 이미 설치했다면 프로그램이 자동으로 업데이트합니다." \
             "dist/CorpLedger-Setup-$v.exe" "dist/CorpLedger-Setup-$v.exe.blockmap" dist/latest.yml
