@@ -50,6 +50,7 @@ class Ledger {
       db = new SQL.Database();
     }
     const l = new Ledger(SQL, db, filePath);
+    l._stamp = l.fileStamp();
     l.migrate();
     return l;
   }
@@ -74,13 +75,20 @@ class Ledger {
   }
   tx(fn) {
     if (this._inTx) return fn();
+    // 공유 폴더에서 다른 PC가 저장했으면, 덮어쓰지 않도록 먼저 다시 읽음
+    this.reloadIfChanged();
     this.db.run('BEGIN');
     this._inTx = true;
     try {
       const r = fn();
       this._inTx = false;
       this.db.run('COMMIT');
-      this.save();
+      this._dirty = true;
+      try { this.save(); } catch (e) {
+        // 저장 못한 변경은 다음 작업 때 파일에서 다시 읽어 버림 (파일과 화면이 어긋나지 않게)
+        this._stamp = 'unsaved';
+        throw new Error(`장부 파일에 저장하지 못했습니다. 방금 입력한 내용은 저장되지 않았습니다. 장부 폴더(네트워크) 연결을 확인하세요. (${e.code || e.message})`);
+      }
       return r;
     } catch (e) {
       this._inTx = false;
@@ -91,15 +99,39 @@ class Ledger {
   save() {
     if (!this.filePath) return;
     const data = this.db.export();
-    const tmp = this.filePath + '.tmp';
+    const tmp = `${this.filePath}.${process.pid}-${Date.now()}.tmp`;
     fs.writeFileSync(tmp, Buffer.from(data));
     fs.renameSync(tmp, this.filePath);
+    this._dirty = false;
+    this._stamp = this.fileStamp();
+  }
+  saveIfDirty() { if (this._dirty) this.save(); }
+  // 파일의 수정 시각·크기 (다른 PC가 저장했는지 확인용)
+  fileStamp() {
+    if (!this.filePath) return null;
+    try { const st = fs.statSync(this.filePath); return `${st.mtimeMs}:${st.size}:${st.ino}:${st.birthtimeMs}`; } catch { return null; }
+  }
+  // 파일이 바뀌었으면 다시 읽음. 다시 읽었으면 true
+  reloadIfChanged() {
+    if (!this.filePath || this._inTx) return false;
+    const now = this.fileStamp();
+    if (now === null || now === this._stamp) return false;
+    const db = new this.SQL.Database(fs.readFileSync(this.filePath));
+    this.db.close();
+    this.db = db;
+    this._stamp = now;
+    this._dirty = false;
+    this.migrate();
+    return true;
   }
   exportBytes() {
     return Buffer.from(this.db.export());
   }
 
   migrate() {
+    const sig = () => { const r = this.db.exec("SELECT group_concat(sql, ';') FROM sqlite_master"); return (r[0] && r[0].values[0][0]) || ''; };
+    const before = sig();
+    const changes0 = this.db.exec('SELECT total_changes()')[0].values[0][0];
     this.db.run(`
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -162,7 +194,8 @@ class Ledger {
     for (const [k, v] of Object.entries(defaults)) {
       this.run('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)', [k, v]);
     }
-    this.save();
+    // 바뀐 것이 있을 때만 저장 (공유 폴더에서 불필요한 덮어쓰기 방지)
+    if (sig() !== before || this.db.exec('SELECT total_changes()')[0].values[0][0] !== changes0 || !this._stamp) this.save();
   }
 
   // ---------- settings ----------
@@ -910,6 +943,7 @@ class Ledger {
     this.db.close();
     this.db = new this.SQL.Database(bytes);
     this.migrate();
+    this.save();
   }
 }
 

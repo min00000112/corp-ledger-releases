@@ -11,7 +11,24 @@ const { ExternalBackup } = require('./backup');
 
 let win, ledger;
 if (process.env.LEDGER_DATA_DIR) app.setPath('userData', process.env.LEDGER_DATA_DIR);
-const dataDir = () => app.getPath('userData');
+// 이 PC 전용 폴더(설정·자동 백업·업데이트 기록)와 장부 폴더(회사 목록·장부 파일)를 나눔.
+// 장부 폴더는 공유 폴더(\\PC이름\장부, NAS)로 바꿀 수 있어 여러 PC가 같은 장부를 씀.
+const localDir = () => app.getPath('userData');
+const locPath = () => path.join(localDir(), 'location.json');
+let loc = null; // {dataDir, current}
+function loadLoc() { try { loc = JSON.parse(fs.readFileSync(locPath(), 'utf8')); } catch { loc = {}; } }
+function saveLoc() { fs.mkdirSync(localDir(), { recursive: true }); fs.writeFileSync(locPath(), JSON.stringify(loc, null, 2)); }
+const dataDir = () => (loc && loc.dataDir) || localDir();
+const isShared = () => !!(loc && loc.dataDir);
+// 폴더에 읽고 쓸 수 있는지 확인
+function checkDir(dir) {
+  try {
+    if (!fs.existsSync(dir)) return '폴더를 찾을 수 없습니다.';
+    const t = path.join(dir, `.write-test-${process.pid}-${Date.now()}`);
+    fs.writeFileSync(t, 'ok'); fs.unlinkSync(t);
+    return null;
+  } catch (e) { return `폴더에 쓸 수 없습니다 (${e.code || e.message}).`; }
+}
 // ---------- 여러 회사: companies.json 에 회사 목록, 회사마다 별도 SQLite 파일 ----------
 const regPath = () => path.join(dataDir(), 'companies.json');
 let reg = null; // {current, list:[{id, name, file}]}
@@ -24,27 +41,36 @@ function loadRegistry() {
     reg = { current: 'c1', list: [{ id: 'c1', name: '', file: 'ledger.sqlite' }] };
     saveRegistry();
   }
+  // 어떤 회사를 열지는 PC마다 따로 기억 (공유 폴더에서 다른 PC의 선택에 끌려가지 않게)
+  if (loc && loc.current && reg.list.find((c) => c.id === loc.current)) reg.current = loc.current;
+  if (!reg.list.find((c) => c.id === reg.current)) reg.current = reg.list[0].id;
+}
+// 다른 PC가 회사를 추가·삭제했을 수 있으니 회사 목록을 다룰 때마다 다시 읽음
+function refreshRegistry() {
+  const cur = reg && reg.current;
+  try { const r = JSON.parse(fs.readFileSync(regPath(), 'utf8')); if (Array.isArray(r.list) && r.list.length) reg = { ...r, current: cur || r.current }; } catch { /* 그대로 */ }
   if (!reg.list.find((c) => c.id === reg.current)) reg.current = reg.list[0].id;
 }
 function saveRegistry() {
-  const tmp = regPath() + '.tmp';
+  const tmp = `${regPath()}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(reg, null, 2));
   fs.renameSync(tmp, regPath());
+  loc.current = reg.current; try { saveLoc(); } catch { /* 무시 */ }
 }
 const currentCompany = () => reg.list.find((c) => c.id === reg.current);
 const dbPath = () => path.join(dataDir(), currentCompany().file);
 let extBackup = null;
 const getExtBackup = () => extBackup || (extBackup = new ExternalBackup({
-  configPath: path.join(dataDir(), 'backup.json'),
+  configPath: path.join(localDir(), 'backup.json'),
   companies: () => reg.list.map((c) => ({ id: c.id, name: c.name, file: path.join(dataDir(), c.file) })),
-  beforeCopy: () => { if (ledger) ledger.save(); },
+  beforeCopy: () => { if (ledger) ledger.saveIfDirty(); },
 }));
 
 function autoBackup() {
   // 회사별로 하루 1회 자동 백업 (회사마다 최근 30개 보관)
   try {
     if (!fs.existsSync(dbPath())) return;
-    const dir = path.join(dataDir(), 'backups');
+    const dir = path.join(localDir(), 'backups');
     fs.mkdirSync(dir, { recursive: true });
     const today = new Date().toISOString().slice(0, 10);
     const prefix = currentCompany().id === 'c1' ? 'ledger-' : `${currentCompany().id}-`;
@@ -55,7 +81,7 @@ function autoBackup() {
   } catch (e) { console.error('auto backup failed', e); }
 }
 async function openCurrent() {
-  if (ledger) { try { ledger.save(); ledger.db.close(); } catch { /* 이미 닫힘 */ } }
+  if (ledger) { try { ledger.saveIfDirty(); ledger.db.close(); } catch { /* 이미 닫힘 */ } }
   autoBackup();
   ledger = await Ledger.open(dbPath());
   const c = currentCompany();
@@ -64,8 +90,23 @@ async function openCurrent() {
   if (win) win.setTitle(`법인장부 - ${c.name || '회사'}`);
 }
 
+// 공유 장부 폴더에 연결할 수 없을 때: 다시 시도 / 이 PC 기본 위치로 / 종료
+function ensureDataDir() {
+  for (;;) {
+    if (!isShared()) { fs.mkdirSync(dataDir(), { recursive: true }); return true; }
+    const err = checkDir(dataDir());
+    if (!err) return true;
+    const r = dialog.showMessageBoxSync({ type: 'warning', title: '법인장부', buttons: ['다시 시도', '이 PC 기본 위치로 열기', '종료'], defaultId: 0, cancelId: 2,
+      message: '장부 폴더에 연결할 수 없습니다.',
+      detail: `${dataDir()}\n${err}\n\n장부를 공유하는 PC가 켜져 있는지, 같은 네트워크에 연결돼 있는지 확인한 뒤 "다시 시도"를 누르세요.\n"이 PC 기본 위치로 열기"를 누르면 공유 설정을 끄고 이 PC에 있는 장부를 엽니다. (공유 폴더의 장부와는 따로입니다)` });
+    if (r === 1) { delete loc.dataDir; saveLoc(); continue; }
+    if (r === 2) return false;
+  }
+}
+
 async function createWindow() {
-  fs.mkdirSync(dataDir(), { recursive: true });
+  loadLoc();
+  if (!ensureDataDir()) { app.exit(0); return; }
   loadRegistry();
   await openCurrent();
   win = new BrowserWindow({
@@ -95,6 +136,7 @@ const METHODS = ['getSettings', 'saveSettings', 'listAccounts', 'saveAccount', '
 ipcMain.handle('db', async (_e, method, args) => {
   if (!METHODS.includes(method)) return { error: '허용되지 않은 요청' };
   try {
+    try { ledger.reloadIfChanged(); } catch { /* 읽기 실패 시 메모리 내용 사용 */ }
     const ok = ledger[method](...(args || []));
     if (method === 'saveSettings') { currentCompany().name = ok.company_name || currentCompany().name; saveRegistry(); win.setTitle(`법인장부 - ${currentCompany().name || '회사'}`); }
     return { ok };
@@ -103,7 +145,49 @@ ipcMain.handle('db', async (_e, method, args) => {
   }
 });
 
-ipcMain.handle('meta', () => ({ groups: GROUPS, vatCodes: VAT_CODES, dbPath: dbPath(), version: app.getVersion() }));
+ipcMain.handle('meta', () => ({ groups: GROUPS, vatCodes: VAT_CODES, dbPath: dbPath(), dataDir: dataDir(), shared: isShared(), version: app.getVersion() }));
+
+// ---------- 장부 저장 위치 (여러 PC 함께 쓰기) ----------
+ipcMain.handle('location-get', () => ({ dataDir: dataDir(), shared: isShared(), localDir: localDir() }));
+ipcMain.handle('location-browse', async () => {
+  const r = await dialog.showOpenDialog(win, { title: '장부를 저장할 폴더 (공유 폴더)', properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled || !r.filePaths[0] ? { canceled: true } : { ok: r.filePaths[0] };
+});
+ipcMain.handle('location-set', async (_e, target) => {
+  target = String(target || '').trim();
+  const toLocal = !target;
+  const dest = toLocal ? localDir() : path.resolve(target);
+  if (path.resolve(dest) === path.resolve(dataDir())) return { error: '지금 쓰고 있는 폴더입니다.' };
+  if (!toLocal) { const err = checkDir(dest); if (err) return { error: `${dest}\n${err}` }; }
+  const hasLedger = fs.existsSync(path.join(dest, 'companies.json')) || fs.existsSync(path.join(dest, 'ledger.sqlite'));
+  let names = '';
+  if (hasLedger) { try { names = JSON.parse(fs.readFileSync(path.join(dest, 'companies.json'), 'utf8')).list.map((c) => c.name || c.id).join(', '); } catch { names = ''; } }
+  const mine = reg.list.length;
+  const opt = hasLedger
+    ? { buttons: ['이 폴더의 장부 쓰기', '취소'], message: '이 폴더에 이미 장부가 있습니다.', detail: `${dest}\n회사: ${names || '(확인 불가)'}\n\n이 장부를 열어 함께 씁니다. 지금 보고 있는 장부(${dataDir()})는 지우지 않고 그대로 남겨 둡니다.` }
+    : { buttons: ['지금 장부를 옮겨서 쓰기', '취소'], message: toLocal ? '이 PC 기본 위치로 되돌립니다.' : '이 폴더를 장부 폴더로 씁니다.', detail: `${dest}\n\n지금 장부(회사 ${mine}개)를 이 폴더로 복사해서 씁니다. 원래 있던 파일은 지우지 않습니다.${toLocal ? '' : '\n다른 PC에서는 회사등록·백업 화면에서 같은 폴더를 지정하면 같은 장부를 씁니다.'}` };
+  const c = await dialog.showMessageBox(win, { type: 'question', defaultId: 0, cancelId: 1, ...opt });
+  if (c.response !== 0) return { canceled: true };
+  try {
+    if (ledger) ledger.saveIfDirty();
+    if (!hasLedger) {
+      // 회사 목록과 장부 파일 복사 (임시 이름으로 복사 후 바꿔서 반쯤 복사된 파일이 남지 않게)
+      for (const co of reg.list) {
+        const src = path.join(dataDir(), co.file);
+        if (!fs.existsSync(src)) continue;
+        const tmp = path.join(dest, `${co.file}.copying`);
+        fs.copyFileSync(src, tmp); fs.renameSync(tmp, path.join(dest, co.file));
+      }
+      fs.writeFileSync(path.join(dest, 'companies.json'), JSON.stringify({ current: reg.current, list: reg.list }, null, 2));
+    }
+    if (toLocal) delete loc.dataDir; else loc.dataDir = dest;
+    if (hasLedger) delete loc.current;
+    saveLoc();
+    loadRegistry();
+    await openCurrent();
+    return { ok: dataDir() };
+  } catch (e) { return { error: `옮기지 못했습니다: ${e.message}` }; }
+});
 
 ipcMain.handle('export-excel', async (_e, { fileName, sheets }) => {
   const r = await dialog.showSaveDialog(win, {
@@ -131,7 +215,7 @@ ipcMain.handle('backup', async () => {
 });
 
 // 지정 폴더 자동 백업
-ipcMain.handle('backup-config', () => ({ ...getExtBackup().get(), dataBackupDir: path.join(dataDir(), 'backups') }));
+ipcMain.handle('backup-config', () => ({ ...getExtBackup().get(), dataBackupDir: path.join(localDir(), 'backups') }));
 ipcMain.handle('backup-config-set', (_e, patch) => getExtBackup().set(patch || {}));
 ipcMain.handle('backup-choose-folder', async () => {
   const r = await dialog.showOpenDialog(win, { title: '백업 파일을 저장할 폴더', properties: ['openDirectory', 'createDirectory'] });
@@ -156,7 +240,7 @@ ipcMain.handle('restore', async () => {
   });
   if (c.response !== 0) return { canceled: true };
   try {
-    const dir = path.join(dataDir(), 'backups');
+    const dir = path.join(localDir(), 'backups');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `before-restore-${Date.now()}.sqlite`), ledger.exportBytes());
     ledger.replaceWith(fs.readFileSync(r.filePaths[0]));
@@ -173,11 +257,13 @@ ipcMain.handle('open-table', async () => {
 });
 
 // ---------- 회사 목록 ----------
-ipcMain.handle('companies', () => ({ current: reg.current, list: reg.list.map((c) => ({ id: c.id, name: c.name || '(이름 없음)', file: c.file })) }));
+ipcMain.handle('companies', () => { refreshRegistry(); return { current: reg.current, list: reg.list.map((c) => ({ id: c.id, name: c.name || '(이름 없음)', file: c.file })) }; });
 ipcMain.handle('company-add', async (_e, name) => {
   name = String(name || '').trim();
   if (!name) return { error: '회사명을 입력하세요.' };
+  refreshRegistry();
   let n = reg.list.length + 1;
+  while (fs.existsSync(path.join(dataDir(), `company-${n}.sqlite`))) n++;
   while (reg.list.find((c) => c.id === 'c' + n)) n++;
   const c = { id: 'c' + n, name, file: `company-${n}.sqlite` };
   reg.list.push(c);
@@ -187,12 +273,14 @@ ipcMain.handle('company-add', async (_e, name) => {
   return { ok: c.id };
 });
 ipcMain.handle('company-switch', async (_e, id) => {
+  refreshRegistry();
   if (!reg.list.find((c) => c.id === id)) return { error: '회사를 찾을 수 없습니다.' };
   reg.current = id; saveRegistry();
   await openCurrent();
   return { ok: id };
 });
 ipcMain.handle('company-delete', async (_e, id) => {
+  refreshRegistry();
   const c = reg.list.find((x) => x.id === id);
   if (!c) return { error: '회사를 찾을 수 없습니다.' };
   if (reg.list.length === 1) return { error: '마지막 회사는 삭제할 수 없습니다.' };
@@ -217,13 +305,14 @@ ipcMain.handle('update-install', () => updater.install());
 
 app.whenReady().then(async () => {
   await createWindow();
+  if (!win) return;
   const daily = getExtBackup().runDailyIfDue();
   if (daily && daily.error) win.webContents.once('did-finish-load', () => win.webContents.send('backup-failed', daily.error));
-  updater.init({ getWin: () => win, beforeInstall: () => { if (ledger) ledger.save(); } });
+  updater.init({ getWin: () => win, beforeInstall: () => { if (ledger) ledger.saveIfDirty(); } });
 });
 let exitBackupDone = false;
 app.on('before-quit', () => {
-  try { if (ledger) ledger.save(); } catch { /* 무시 */ }
+  try { if (ledger) ledger.saveIfDirty(); } catch { /* 무시 */ }
   if (!exitBackupDone) { exitBackupDone = true; try { getExtBackup().runOnExit(); } catch { /* 종료는 막지 않음 */ } }
 });
 app.on('window-all-closed', () => app.quit());

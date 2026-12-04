@@ -1683,6 +1683,11 @@ PAGES.settings = async () => {
       </div><div class="toolbar" style="margin-top:14px"><span class="spacer"></span><button class="primary" id="s-save">저장</button></div></div>
     <div class="card"><h2>여러 회사 관리</h2><p>회사마다 장부 파일이 따로 저장됩니다. 왼쪽 위 회사 이름을 눌러도 회사를 바꿀 수 있습니다.</p>
       <div class="toolbar"><button class="primary" id="s-company">회사 전환·추가</button></div></div>
+    <div class="card"><h2>장부 저장 위치 (여러 PC에서 함께 쓰기)</h2>
+      <p>여러 PC에서 같은 장부를 쓰려면, 늘 켜져 있는 PC의 공유 폴더(예: <code>\\사무실PC\장부</code>)나 NAS 폴더를 지정하세요. 처음 지정하는 PC의 장부가 그 폴더로 복사되고, 다른 PC에서 같은 폴더를 지정하면 그 장부를 함께 씁니다.</p>
+      <div class="toolbar"><input id="loc-path" placeholder="\\PC이름\장부" style="flex:1"><button id="loc-browse">찾아보기</button><button class="primary" id="loc-apply">이 폴더 사용</button></div>
+      <p class="muted" id="loc-now"></p>
+      <div class="toolbar"><button id="loc-local" style="display:none">이 PC 기본 위치로 되돌리기</button></div></div>
     <div class="card"><h2>자동 백업 폴더</h2>
       <p>USB·외장 하드·NAS나 OneDrive·구글 드라이브·네이버 MYBOX 폴더를 지정하면, 모든 회사의 장부를 그 폴더에 자동으로 저장합니다. PC가 고장 나도 장부를 살릴 수 있습니다.</p>
       <div class="toolbar"><input id="bk-folder" readonly placeholder="지정된 폴더 없음" style="flex:1"><button class="primary" id="bk-choose">폴더 지정</button></div>
@@ -1707,6 +1712,23 @@ PAGES.settings = async () => {
   $('#s-restore').onclick = async () => { const r = await window.api.restore(); if (r.error) toast(r.error, true); else if (r.ok) { await loadRefs(); toast('복원했습니다.'); go('dashboard'); } };
   $('#s-folder').onclick = () => window.api.openDataFolder();
   $('#s-company').onclick = companySwitcher;
+  const locShow = async () => {
+    const l = await window.api.location();
+    $('#loc-now').innerHTML = l.shared ? `지금 장부 폴더: <b>${esc(l.dataDir)}</b> (공유 폴더). 다른 PC에서 저장한 내용은 화면을 옮기거나 저장할 때 자동으로 반영됩니다. 이 폴더가 있는 PC가 꺼져 있으면 장부를 열 수 없습니다.`
+      : `지금 장부 폴더: ${esc(l.dataDir)} (이 PC 기본 위치)`;
+    $('#loc-local').style.display = l.shared ? '' : 'none';
+  };
+  locShow();
+  const locApply = (dir) => safe(async () => {
+    const r = await window.api.setLocation(dir);
+    if (r.canceled) return;
+    if (r.error) throw new Error(r.error);
+    S.memo = {}; S.meta = await window.api.meta(); await loadRefs();
+    toast('장부 폴더를 바꿨습니다.'); go('settings');
+  });
+  $('#loc-browse').onclick = async () => { const r = await window.api.browseLocation(); if (r.ok) $('#loc-path').value = r.ok; };
+  $('#loc-apply').onclick = () => { const v = $('#loc-path').value.trim(); if (!v) return toast('폴더를 입력하거나 찾아보기로 고르세요.', true); locApply(v); };
+  $('#loc-local').onclick = () => locApply('');
   const bkShow = (c) => {
     $('#bk-folder').value = c.folder || ''; $('#bk-daily').checked = !!c.daily; $('#bk-exit').checked = !!c.onExit; $('#bk-keep').value = c.keep || 30;
     ['bk-now', 'bk-open'].forEach((id) => { $('#' + id).disabled = !c.folder; });
