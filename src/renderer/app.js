@@ -24,7 +24,15 @@ function toast(msg, err = false) {
   t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
   clearTimeout(t._h); t._h = setTimeout(() => (t.className = ''), err ? 4000 : 2200);
 }
-async function safe(fn) { try { return await fn(); } catch (e) { toast(e.message, true); } }
+async function safe(fn) {
+  try { return await fn(); } catch (e) {
+    // 저장 실패는 잠깐 뜨고 사라지면 놓치기 쉬우므로 창으로 알림
+    if (/저장하지 못했습니다/.test(e.message)) {
+      openModal(`<h2>저장하지 못했습니다</h2><p>${esc(e.message)}</p><p class="muted">장부 폴더가 있는 PC가 켜져 있는지, 네트워크가 연결돼 있는지 확인한 뒤 다시 저장하세요.</p><div class="toolbar"><span class="spacer"></span><button class="primary" id="m-ok">확인</button></div>`);
+      $('#m-ok').onclick = closeModal;
+    } else toast(e.message, true);
+  }
+}
 function bindMoney(root = document) {
   $$('input.money', root).forEach((i) => {
     if (i._bound) return; i._bound = true;

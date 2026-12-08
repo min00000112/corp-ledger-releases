@@ -21,6 +21,14 @@ function loadLoc() { try { loc = JSON.parse(fs.readFileSync(locPath(), 'utf8'));
 function saveLoc() { fs.mkdirSync(localDir(), { recursive: true }); fs.writeFileSync(locPath(), JSON.stringify(loc, null, 2)); }
 const dataDir = () => (loc && loc.dataDir) || localDir();
 const isShared = () => !!(loc && loc.dataDir);
+// 문제 확인용 기록: 이 PC의 데이터 폴더\error.log (최근 500KB)
+function logError(where, err) {
+  try {
+    const f = path.join(localDir(), 'error.log');
+    if (fs.existsSync(f) && fs.statSync(f).size > 500000) fs.renameSync(f, f + '.old');
+    fs.appendFileSync(f, `${new Date().toISOString()} v${app.getVersion()} [${where}] ${err && err.stack ? err.stack : String(err)}\n`);
+  } catch { /* 기록 실패는 무시 */ }
+}
 // 폴더에 읽고 쓸 수 있는지 확인
 function checkDir(dir) {
   try {
@@ -139,9 +147,11 @@ ipcMain.handle('db', async (_e, method, args) => {
   try {
     try { ledger.reloadIfChanged(); } catch { /* 읽기 실패 시 메모리 내용 사용 */ }
     const ok = ledger[method](...(args || []));
+    if (method === 'saveImport') logError('import-ok', `${ok.saved}건 저장 → ${dbPath()}`);
     if (method === 'saveSettings') { currentCompany().name = ok.company_name || currentCompany().name; saveRegistry(); win.setTitle(`법인장부 - ${currentCompany().name || '회사'}`); }
     return { ok };
   } catch (err) {
+    logError(method, err);
     return { error: err.message };
   }
 });

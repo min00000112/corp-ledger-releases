@@ -29,6 +29,9 @@ const VAT_CODES = {
   62: { side: 'purchase', name: '현면', type: '면세', evidence: '현금영수증', taxable: false },
 };
 
+// 동기 대기 (저장 재시도용)
+const sleepMs = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { const t = Date.now() + ms; while (Date.now() < t) { /* 대기 */ } } };
+
 class Ledger {
   constructor(SQL, db, filePath) {
     this.SQL = SQL;
@@ -98,10 +101,24 @@ class Ledger {
   }
   save() {
     if (!this.filePath) return;
-    const data = this.db.export();
+    const data = Buffer.from(this.db.export());
     const tmp = `${this.filePath}.${process.pid}-${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, Buffer.from(data));
-    fs.renameSync(tmp, this.filePath);
+    fs.writeFileSync(tmp, data);
+    // Windows·공유 폴더에서는 백신 검사나 다른 PC가 파일을 읽는 순간 바꾸기(rename)가 잠깐 막힐 수 있음 → 잠시 기다렸다 다시 시도
+    let lastErr = null;
+    for (let i = 0; i < 12; i++) {
+      try { fs.renameSync(tmp, this.filePath); lastErr = null; break; } catch (e) {
+        lastErr = e;
+        if (!['EPERM', 'EBUSY', 'EACCES', 'EEXIST', 'ENOTEMPTY', 'UNKNOWN'].includes(e.code)) break;
+        sleepMs(60 + i * 60);
+      }
+    }
+    if (lastErr) {
+      // 마지막 방법: 원래 파일에 내용을 덮어씀
+      try { fs.copyFileSync(tmp, this.filePath); lastErr = null; } catch (e) { lastErr = e; }
+      try { fs.unlinkSync(tmp); } catch { /* 임시 파일 정리 실패는 무시 */ }
+    }
+    if (lastErr) throw lastErr;
     this._dirty = false;
     this._stamp = this.fileStamp();
   }
