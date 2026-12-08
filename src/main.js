@@ -420,7 +420,28 @@ async function openLedgerFile(file) {
       if (reg.current !== c.id) { reg.current = c.id; saveRegistry(); await openCurrent(); win.webContents.reload(); }
       return;
     }
-    // 2) 다른 곳의 파일(백업 등): 장부 파일인지 확인하고 어떻게 열지 묻기
+    // 2) 다른 장부 폴더(공유 폴더 등)의 회사 파일이면: 그 폴더를 이 PC의 장부 폴더로 바꿔서 함께 쓰기
+    const fdir = path.dirname(full);
+    let other = null;
+    try { other = JSON.parse(fs.readFileSync(path.join(fdir, 'companies.json'), 'utf8')); } catch { other = null; }
+    const oc = other && Array.isArray(other.list) && other.list.find((x) => x.file && x.file.toLowerCase() === path.basename(full).toLowerCase());
+    if (oc) {
+      const q = await dialog.showMessageBox(win, {
+        type: 'question', buttons: ['이 폴더 장부를 함께 쓰기', '취소'], defaultId: 0, cancelId: 1,
+        message: `"${oc.name || oc.id}" 장부가 있는 폴더입니다. 이 폴더의 장부를 함께 쓸까요?`,
+        detail: `${fdir}\n\n이 PC의 장부 저장 위치를 이 폴더로 바꿔서, 다른 PC와 같은 장부를 씁니다. 복사본을 만들지 않으므로 여기서 입력한 내용이 다른 PC에도 그대로 보입니다.\n지금 보던 장부(${dataDir()})는 지우지 않고 남겨 둡니다.`,
+      });
+      if (q.response !== 0) return;
+      const err = checkDir(fdir);
+      if (err) { dialog.showMessageBox(win, { type: 'error', message: '이 폴더를 쓸 수 없습니다.', detail: `${fdir}\n${err}` }); return; }
+      if (ledger) ledger.saveIfDirty();
+      loc.dataDir = fdir; delete loc.current; saveLoc();
+      loadRegistry();
+      if (reg.list.find((x) => x.id === oc.id)) { reg.current = oc.id; saveRegistry(); }
+      await openCurrent(); win.webContents.reload();
+      return;
+    }
+    // 3) 다른 곳의 파일(백업 등): 장부 파일인지 확인하고 어떻게 열지 묻기
     const tmp = path.join(app.getPath('temp'), `ledger-open-${Date.now()}.sqlite`);
     fs.copyFileSync(full, tmp);
     let name = '';
