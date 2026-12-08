@@ -489,7 +489,20 @@ PAGES.journal = async (params) => {
     for (const e of list) {
       const sel = pending.id === e.id;
       const dr = sel ? pending.lines.map((l, idx) => ({ ...l, idx, gubun: l.debit ? 3 : 4 })) : displayRows(e);
-      dr.forEach((l, i) => rows.push(`<tr class="click ${sel ? 'sel' : ''}" data-id="${e.id}">
+      // 선택한 전표: 칸마다 바로 고칠 수 있게 입력칸으로 표시
+      if (sel) {
+        dr.forEach((l, i) => rows.push(`<tr class="sel" data-id="${e.id}" data-idx="${l.idx}">
+          <td>${i ? '' : `<input class="je" data-f="day" value="${esc(pending.date.slice(8))}" maxlength="2" style="width:34px">`}</td><td class="muted">${i ? '' : e.no}</td>
+          <td><span class="gubun g${l.gubun}" data-g="${l.idx}">${l.gubun} ${GUBUN[l.gubun]}</span></td>
+          <td><input class="je" data-f="account_code" data-idx="${l.idx}" value="${esc(l.account_code)}" style="width:58px" title="F2 코드도움"></td><td data-an="${l.idx}">${esc(acctName(l.account_code))}</td>
+          <td><input class="je" data-f="partner_code" data-idx="${l.idx}" value="${esc(l.partner_code || '')}" style="width:62px" title="F2 코드도움"></td><td data-pn="${l.idx}">${esc(l.partner_name || '')}</td>
+          <td><input class="je" data-f="memo" data-idx="${l.idx}" value="${esc(l.memo || '')}" style="width:100%;min-width:120px"></td>
+          <td><input class="je money" data-f="debit" data-idx="${l.idx}" value="${fmt(l.debit || '')}" style="width:110px"></td>
+          <td><input class="je money" data-f="credit" data-idx="${l.idx}" value="${fmt(l.credit || '')}" style="width:110px"></td>
+          <td><button class="small link" data-rm="${l.idx}" title="줄 삭제">✕</button></td></tr>`));
+        continue;
+      }
+      dr.forEach((l, i) => rows.push(`<tr class="click" data-id="${e.id}">
         <td>${i ? '' : e.date.slice(8)}</td><td class="muted">${i ? '' : e.no}</td><td><span class="gubun g${l.gubun}">${l.gubun} ${GUBUN[l.gubun]}</span></td>
         <td>${l.account_code}</td><td>${esc(acctName(l.account_code))}</td><td class="muted">${esc(l.partner_code || '')}</td><td>${esc(l.partner_name || '')}</td>
         <td class="memo">${esc(l.memo || '')}</td><td class="num">${fmt(l.debit || '')}</td><td class="num">${fmt(l.credit || '')}</td>
@@ -503,15 +516,72 @@ PAGES.journal = async (params) => {
     }
     $('#j-grid').innerHTML = `<table class="vgrid"><thead><tr><th>일</th><th>번호</th><th>구분</th><th>코드</th><th>계정과목</th><th>코드</th><th>거래처</th><th>적요</th><th class="num">차변</th><th class="num">대변</th><th></th></tr></thead>
       <tbody>${rows.join('') || '<tr><td colspan="11" class="empty">이 달의 전표가 없습니다. 아래에서 입력하세요.</td></tr>'}</tbody></table>`;
-    $$('#j-grid tr[data-id]').forEach((tr) => tr.addEventListener('click', (ev) => { if (!ev.target.closest('[data-rm]')) selectEntry(Number(tr.dataset.id)); }));
+    $$('#j-grid tr.click[data-id]').forEach((tr) => tr.addEventListener('click', (ev) => { if (!ev.target.closest('[data-rm]')) selectEntry(Number(tr.dataset.id)); }));
+    wireCellEdit();
     $$('#j-grid [data-rm]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); pending.lines.splice(Number(b.dataset.rm), 1); render(); I.gb.focus(); });
-    const t = list.reduce((a, e) => { const s2 = sums(e.lines); return { d: a.d + s2.d, c: a.c + s2.c }; }, { d: 0, c: 0 });
-    const p = sums(pending.lines);
-    $('#j-sum').innerHTML = `<span>월 합계 차변 <b>${fmt(t.d)}</b></span><span>대변 <b>${fmt(t.c)}</b></span>${pending.lines.length ? `<span class="${p.d === p.c ? 'diff-ok' : 'diff-bad'}">입력중 차액 ${fmt(Math.abs(p.d - p.c))}</span>` : ''}`;
-    $('#j-editbar').innerHTML = pending.id ? `<div class="editbar">전표 ${pending.date} #${(list.find((e) => e.id === pending.id) || {}).no} 수정 중 · 줄을 ✕로 지우고 아래에서 다시 입력하면 차대가 맞을 때 저장됩니다.
-      <span class="spacer" style="flex:1"></span><button class="small" id="e-save">저장</button><button class="small danger" id="e-del">전표 삭제 (F5)</button><button class="small" id="e-cancel">취소 (Esc)</button></div>` : '';
+    renderSum();
+    $('#j-editbar').innerHTML = pending.id ? `<div class="editbar">전표 ${pending.date} #${(list.find((e) => e.id === pending.id) || {}).no} 수정 중 · 칸을 눌러 일·계정·거래처·적요·금액을 바로 고치고 <b>저장</b>을 누르세요. 줄 추가는 아래 입력칸, 줄 삭제는 ✕.
+      <span class="spacer" style="flex:1"></span><button class="small primary" id="e-save">저장</button><button class="small danger" id="e-del">전표 삭제 (F5)</button><button class="small" id="e-cancel">취소 (Esc)</button></div>` : '';
     if (pending.id) { $('#e-save').onclick = savePending; $('#e-del').onclick = delPending; $('#e-cancel').onclick = cancel; }
     const sel = $('#j-grid tr.sel, #j-grid tr.pending'); if (sel) sel.scrollIntoView({ block: 'nearest' });
+  };
+  const renderSum = () => {
+    const t = list.reduce((a, e) => { const s2 = sums(e.lines); return { d: a.d + s2.d, c: a.c + s2.c }; }, { d: 0, c: 0 });
+    const p = sums(pending.lines);
+    $('#j-sum').innerHTML = `<span>월 합계 차변 <b>${fmt(t.d)}</b></span><span>대변 <b>${fmt(t.c)}</b></span>${pending.lines.length ? `<span class="${p.d === p.c ? 'diff-ok' : 'diff-bad'}">${pending.id ? '수정중' : '입력중'} 차변 ${fmt(p.d)} · 대변 ${fmt(p.c)} · 차액 ${fmt(Math.abs(p.d - p.c))}</span>` : ''}`;
+  };
+  // 선택한 전표의 칸별 수정
+  const wireCellEdit = () => {
+    const cells = $$('#j-grid input.je');
+    bindMoney($('#j-grid'));
+    const next = (el) => { const i = cells.indexOf(el); const n = cells[i + 1]; if (n) { n.focus(); n.select && n.select(); } else $('#e-save') && $('#e-save').focus(); };
+    const setAcct = (el, code) => {
+      const l = pending.lines[el.dataset.idx];
+      const a = S.accounts.find((x) => x.code === code);
+      if (!a) { el.value = l.account_code; return false; }
+      l.account_code = a.code; el.value = a.code; $(`#j-grid [data-an="${el.dataset.idx}"]`).textContent = a.name; return true;
+    };
+    const setPartner = (el, p) => {
+      const l = pending.lines[el.dataset.idx];
+      l.partner_id = p ? p.id : null; l.partner_code = p ? p.code : ''; l.partner_name = p ? p.name : '';
+      el.value = l.partner_code; $(`#j-grid [data-pn="${el.dataset.idx}"]`).textContent = l.partner_name;
+    };
+    for (const el of cells) {
+      const f = el.dataset.f;
+      el.addEventListener('keydown', async (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); el.dispatchEvent(new Event('change')); setTimeout(() => next(el), 0); }
+        if (ev.key === 'F2' && (f === 'account_code' || f === 'partner_code')) {
+          ev.preventDefault(); ev.stopPropagation();
+          const r = await codeHelp(f === 'account_code' ? 'account' : 'partner', el.value);
+          if (r) { if (f === 'account_code') setAcct(el, r.code); else setPartner(el, S.partners.find((x) => x.id === r.id)); }
+          el.focus();
+        }
+      });
+      el.addEventListener('change', () => safe(async () => {
+        const v = el.value.trim();
+        if (f === 'day') {
+          const d = Number(v);
+          if (!d || d < 1 || d > lastDay2()) { el.value = pending.date.slice(8); throw new Error(`일자는 1~${lastDay2()} 사이로 입력하세요.`); }
+          pending.date = `${pending.date.slice(0, 8)}${pad(d)}`; el.value = pad(d); I.day.value = pad(d); return;
+        }
+        const l = pending.lines[el.dataset.idx];
+        if (f === 'account_code') {
+          if (!setAcct(el, v)) { const r = await codeHelp('account', v); if (r) setAcct(el, r.code); el.focus(); }
+        } else if (f === 'partner_code') {
+          if (!v) return setPartner(el, null);
+          const p = S.partners.find((x) => x.code === v) || S.partners.find((x) => x.name === v);
+          if (p) setPartner(el, p); else { const r = await codeHelp('partner', v); setPartner(el, r ? S.partners.find((x) => x.id === r.id) : S.partners.find((x) => x.id === l.partner_id)); el.focus(); }
+        } else if (f === 'memo') l.memo = v;
+        else if (f === 'debit' || f === 'credit') {
+          const amt = parseAmt(v);
+          l[f] = amt;
+          // 한 줄은 차변 또는 대변 한쪽만
+          if (amt) { const o = f === 'debit' ? 'credit' : 'debit'; l[o] = 0; const oe = $(`#j-grid input.je[data-f="${o}"][data-idx="${el.dataset.idx}"]`); if (oe) oe.value = ''; }
+          const g = l.debit ? 3 : 4; const gs = $(`#j-grid [data-g="${el.dataset.idx}"]`); if (gs) { gs.className = `gubun g${g}`; gs.textContent = `${g} ${GUBUN[g]}`; }
+          renderSum();
+        }
+      }));
+    }
   };
   const load = async () => {
     const from = `${st.y}-${pad(st.m)}-01`, to = `${st.y}-${pad(st.m)}-${lastDay2()}`;
@@ -530,8 +600,9 @@ PAGES.journal = async (params) => {
   const delPending = () => { if (pending.id) deleteEntryConfirm(pending.id, () => { pending = { id: null, lines: [] }; load(); }); };
   const savePending = () => safe(async () => {
     const s2 = sums(pending.lines);
+    if (pending.lines.some((l) => !l.debit && !l.credit)) throw new Error('금액이 0인 줄이 있습니다. 금액을 넣거나 ✕로 지우세요.');
     if (s2.d !== s2.c) throw new Error(`차변(${fmt(s2.d)})과 대변(${fmt(s2.c)})이 일치하지 않습니다.`);
-    const day = pad(Number(I.day.value || (pending.date || '').slice(8) || 1));
+    const day = pad(Number((pending.id ? pending.date.slice(8) : I.day.value) || (pending.date || '').slice(8) || 1));
     const date = pending.id ? `${pending.date.slice(0, 8)}${day}` : `${st.y}-${pad(st.m)}-${day}`;
     const firstP = pending.lines.find((l) => l.partner_id);
     const kind = pending.kind && !['수입', '지출'].includes(pending.kind) ? pending.kind : '일반';
@@ -597,6 +668,7 @@ PAGES.journal = async (params) => {
   main.onkeydown = (e) => {
     if (e.key === 'F5') { e.preventDefault(); delPending(); }
     if (e.key === 'Escape' && $('#modal').classList.contains('hidden')) cancel();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && pending.id) { e.preventDefault(); const a = document.activeElement; if (a && a.classList.contains('je')) a.dispatchEvent(new Event('change')); setTimeout(savePending, 0); }
   };
   wireMonth('j-month', (y, m) => { st.y = y; st.m = m; pending = { id: null, lines: [] }; load(); });
   await load();
