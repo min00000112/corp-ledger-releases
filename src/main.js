@@ -394,6 +394,11 @@ app.whenReady().then(async () => {
   const daily = getExtBackup().runDailyIfDue();
   if (daily && daily.error) win.webContents.once('did-finish-load', () => win.webContents.send('backup-failed', daily.error));
   updater.init({ getWin: () => win, beforeInstall: () => { if (ledger) ledger.saveIfDirty(); } });
+  // 공유 폴더: 다른 PC가 저장했는지 몇 초마다 확인해서 화면에 알림
+  setInterval(() => {
+    if (!isShared() || !ledger || !win || win.isDestroyed()) return;
+    try { if (ledger.reloadIfChanged()) win.webContents.send('data-changed'); } catch (e) { logError('poll', e); }
+  }, 4000);
 });
 let exitBackupDone = false;
 app.on('before-quit', () => {

@@ -119,6 +119,8 @@ class Ledger {
       try { fs.unlinkSync(tmp); } catch { /* 임시 파일 정리 실패는 무시 */ }
     }
     if (lastErr) throw lastErr;
+    // 저장할 때마다 바뀌는 표식 파일 (공유 폴더에서 파일 정보가 늦게 갱신돼도 내용으로 변경을 알 수 있게)
+    try { fs.writeFileSync(this.filePath + '.rev', `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`); } catch { /* 표식 실패는 무시 */ }
     this._dirty = false;
     this._stamp = this.fileStamp();
   }
@@ -126,7 +128,11 @@ class Ledger {
   // 파일의 수정 시각·크기 (다른 PC가 저장했는지 확인용)
   fileStamp() {
     if (!this.filePath) return null;
-    try { const st = fs.statSync(this.filePath); return `${st.mtimeMs}:${st.size}:${st.ino}:${st.birthtimeMs}`; } catch { return null; }
+    let st;
+    try { st = fs.statSync(this.filePath); } catch { return null; }
+    let rev = '';
+    try { rev = fs.readFileSync(this.filePath + '.rev', 'utf8'); } catch { /* 표식 없음 (이전 버전이 저장) */ }
+    return `${st.mtimeMs}:${st.size}:${st.ino}:${st.birthtimeMs}|${rev}`;
   }
   // 파일이 바뀌었으면 다시 읽음. 다시 읽었으면 true
   reloadIfChanged() {

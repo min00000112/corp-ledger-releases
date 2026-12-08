@@ -108,6 +108,7 @@ async function go(page, params = {}) {
   S.page = page; S.params = params;
   $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.page === page));
   main.scrollTop = 0; main.onkeydown = null;
+  { const b = document.getElementById('chg-bar'); if (b) b.style.display = 'none'; }
   try { await PAGES[page](params); bindMoney(main); } catch (e) { main.innerHTML = `<div class="card neg">오류: ${esc(e.message)}</div>`; }
 }
 $$('#nav a').forEach((a) => a.addEventListener('click', () => go(a.dataset.page)));
@@ -1841,6 +1842,30 @@ PAGES.settings = async () => {
 
 // ---------------- 시작 ----------------
 window.api.onBackupFailed((m) => toast('자동 백업 실패: ' + m, true));
+// 다른 PC에서 장부가 바뀌었을 때: 조회 화면은 바로 새로 그리고, 입력 중인 화면은 알림만
+const EDIT_PAGES = ['journal', 'sales', 'quick', 'import', 'payroll', 'employees', 'settings', 'partners', 'accounts'];
+async function refreshPage() {
+  const y = main.scrollTop;
+  await loadRefs();
+  await go(S.page, S.params);
+  main.scrollTop = y;
+  const b = document.getElementById('chg-bar'); if (b) b.style.display = 'none';
+}
+window.api.onDataChanged(async () => {
+  const typing = document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+  const modalOpen = !$('#modal').classList.contains('hidden');
+  if (!EDIT_PAGES.includes(S.page) && !typing && !modalOpen) { await refreshPage(); return; }
+  await loadRefs();
+  let b = document.getElementById('chg-bar');
+  if (!b) {
+    b = document.createElement('div'); b.id = 'chg-bar';
+    b.style.cssText = 'position:fixed;top:10px;right:16px;padding:9px 14px;border-radius:8px;background:#0f766e;color:#fff;font-size:13px;cursor:pointer;z-index:60;box-shadow:0 2px 8px rgba(0,0,0,.2)';
+    b.onclick = () => refreshPage();
+    document.body.appendChild(b);
+  }
+  b.textContent = '다른 PC에서 장부가 바뀌었습니다 · 눌러서 새로고침';
+  b.style.display = '';
+});
 window.api.onUpdateStatus((st) => {
   if (S.onUpdate) S.onUpdate(st);
   // 사이드바 아래에 업데이트 진행 상황 표시

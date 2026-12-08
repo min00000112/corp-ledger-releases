@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('api', {
   runBackupNow: () => ipcRenderer.invoke('backup-run-now'),
   openBackupFolder: () => ipcRenderer.invoke('backup-open-folder'),
   onBackupFailed: (cb) => ipcRenderer.on('backup-failed', (_e, m) => cb(m)),
+  onDataChanged: (cb) => ipcRenderer.on('data-changed', () => cb()),
   checkUpdate: () => ipcRenderer.invoke('update-check'),
   updateStatus: () => ipcRenderer.invoke('update-status'),
   installUpdate: () => ipcRenderer.invoke('update-install'),
