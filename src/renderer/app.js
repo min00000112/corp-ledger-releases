@@ -673,6 +673,14 @@ PAGES.journal = async (params) => {
   wireMonth('j-month', (y, m) => { st.y = y; st.m = m; pending = { id: null, lines: [] }; load(); });
   await load();
   if (params.entry) await selectEntry(params.entry.id);
+  else if (params.prefill) {
+    // 세금계산서 대조에서 '장부에 입력'으로 넘어온 값 채우기
+    const f = params.prefill;
+    I.day.value = f.date.slice(8); I.code.value = f.vat_code; I.item.value = f.item || ''; I.sup.value = fmt(f.supply); I.vat.value = fmt(f.vat); I.elec.value = '1'; I.settle.value = '2';
+    const p = S.partners.find((x) => x.id === f.partner_id); I.pt.value = p ? p.code : ''; I.pt.dataset.id = p ? p.id : ''; $('#v-pt-nm').textContent = p ? p.name : '';
+    I.acct.value = ''; await preview(); I.acct.focus(); I.acct.select();
+    toast('홈택스 내용을 채웠습니다. 계정·분개를 확인하고 저장하세요.');
+  }
   else { I.day.value = st.y === now.getFullYear() && st.m === now.getMonth() + 1 ? pad(now.getDate()) : ''; I.day.focus(); I.day.select(); }
 };
 
@@ -682,6 +690,7 @@ PAGES.sales = async (params) => {
   const VC = S.meta.vatCodes;
   const st = S.memo.sales || { y: now.getFullYear(), m: now.getMonth() + 1, acctSale: '401', acctPur: '146' };
   if (params.entry) { const [y, m] = params.entry.date.split('-').map(Number); st.y = y; st.m = m; }
+  if (params.prefill) { const [y, m] = params.prefill.date.split('-').map(Number); st.y = y; st.m = m; }
   S.memo.sales = st;
   let list = [], editId = null, mixLines = null;
   main.innerHTML = `
@@ -834,6 +843,14 @@ PAGES.sales = async (params) => {
   bindMoney(main);
   await load();
   if (params.entry) await selectEntry(params.entry.id);
+  else if (params.prefill) {
+    // 세금계산서 대조에서 '장부에 입력'으로 넘어온 값 채우기
+    const f = params.prefill;
+    I.day.value = f.date.slice(8); I.code.value = f.vat_code; I.item.value = f.item || ''; I.sup.value = fmt(f.supply); I.vat.value = fmt(f.vat); I.elec.value = '1'; I.settle.value = '2';
+    const p = S.partners.find((x) => x.id === f.partner_id); I.pt.value = p ? p.code : ''; I.pt.dataset.id = p ? p.id : ''; $('#v-pt-nm').textContent = p ? p.name : '';
+    I.acct.value = ''; await preview(); I.acct.focus(); I.acct.select();
+    toast('홈택스 내용을 채웠습니다. 계정·분개를 확인하고 저장하세요.');
+  }
   else { I.day.value = st.y === now.getFullYear() && st.m === now.getMonth() + 1 ? pad(now.getDate()) : ''; I.day.focus(); I.day.select(); }
 };
 
@@ -1403,6 +1420,96 @@ PAGES.salesbook = async () => {
     columns: [T('일자', 'date', 12), T('유형', 'type', 12), T('품목', 'item', 24), T('거래처코드', 'partner_code', 10), T('거래처', 'partner_name', 22), T('사업자번호', 'biz_no', 15), M('공급가액', 'supply'), M('부가세', 'vat'), M('합계', 'total'), T('전자', 'el', 6)],
     rows: rows.map((e) => ({ ...e, type: e.vat_code ? `${e.vat_code} ${VC[e.vat_code].name}` : `${e.vat_side === 'sale' ? '매출' : '매입'} ${e.vat_type || ''}`, item: e.item || e.description, total: e.supply + e.vat, el: e.e_invoice ? '전자' : '' })) }]);
   await load();
+};
+
+// ================= 세금계산서 대조 (홈택스 목록 ↔ 장부) =================
+PAGES.taxinv = async () => {
+  const TL = window.TaxInvLogic;
+  const st = S.memo.taxinv || { filter: '' };
+  S.memo.taxinv = st;
+  const VC = S.meta.vatCodes;
+  main.innerHTML = `<h1>세금계산서 대조</h1><p class="sub">홈택스에서 내려받은 전자(세금)계산서 목록 엑셀을 불러와 장부의 매입매출전표와 맞춰 봅니다.</p>
+    <div class="card"><div class="toolbar"><button class="primary" id="tx-open">홈택스 엑셀 불러오기</button>
+      <select id="tx-side"><option value="sale">매출 (발급목록)</option><option value="purchase">매입 (수취목록)</option></select>
+      <span class="muted" id="tx-file"></span><span class="spacer"></span><button id="tx-xls" disabled>엑셀 내보내기</button></div>
+      <p class="muted" style="margin:6px 0 0">홈택스 → 전자(세금)계산서 → 목록조회 → 발급목록(매출) 또는 수취목록(매입) 조회 → 엑셀 내려받기. 계산서(면세) 목록도 됩니다.</p></div>
+    <div class="card" id="tx-res"><div class="empty">홈택스 엑셀을 불러오면 결과가 여기에 나옵니다.</div></div>`;
+  const bizFmt = (d) => (d && d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : d || '');
+  const run = async () => {
+    if (!st.hx) return;
+    st.side = $('#tx-side').value;
+    const per = TL.period(st.hx);
+    const book = per ? (await db('salesBook', per.from, per.to, st.side)).filter(TL.isInvoice) : [];
+    st.res = TL.reconcile(st.hx, book, st.side); st.per = per;
+    show();
+  };
+  const CLS = { ok: 'diff-ok', date: 'diff-bad', amount: 'diff-bad', partner: 'diff-bad', nobook: 'diff-bad', nohometax: 'diff-bad' };
+  const show = () => {
+    const res = st.res || [];
+    $('#tx-xls').disabled = !res.length;
+    const cnt = (k) => res.filter((r) => r.status === k).length;
+    const chips = ['', 'ok', 'date', 'amount', 'partner', 'nobook', 'nohometax'].filter((k) => !k || cnt(k))
+      .map((k) => `<button class="small ${st.filter === k ? 'primary' : ''}" data-fl="${k}">${k ? TL.STATUS[k] : '전체'} ${k ? cnt(k) : res.length}</button>`).join(' ');
+    const rows = res.filter((r) => !st.filter || r.status === st.filter);
+    const tot = (f) => res.reduce((a, r) => a + (f(r) || 0), 0);
+    const side = st.side === 'sale' ? '매출' : '매입';
+    $('#tx-res').innerHTML = `<div class="toolbar"><b>${side} ${st.per ? `${st.per.from} ~ ${st.per.to}` : ''}</b><span class="spacer"></span>${chips}</div>
+      <p class="muted">홈택스 ${st.hx.length}건 공급가액 ${fmt(tot((r) => r.hx && r.hx.supply))} · 장부(세금계산서·계산서) ${res.filter((r) => r.book).length}건 공급가액 ${fmt(tot((r) => r.book && r.book.supply))}</p>
+      <div class="table-wrap"><table><thead><tr><th style="white-space:nowrap">결과</th><th style="white-space:nowrap">작성일자</th><th>거래처</th><th>사업자번호</th><th class="num">공급가액</th><th class="num">세액</th><th>내용</th><th></th><th>장부</th><th>승인번호</th></tr></thead><tbody>
+      ${rows.map((r) => {
+        const h = r.hx, e = r.book;
+        const nm = h ? (st.side === 'sale' ? h.buyerName : h.supplierName) : e.partner_name;
+        const bz = h ? (st.side === 'sale' ? h.buyerBiz : h.supplierBiz) : TL.digits(e.biz_no);
+        return `<tr style="white-space:nowrap" ${e ? `class="click" data-entry="${e.id}"` : ''}><td><span class="${CLS[r.status]}">${TL.STATUS[r.status]}</span></td><td>${(h || e).date}</td><td>${esc(nm || '')}</td><td>${esc(bizFmt(bz))}</td>
+        <td class="num">${fmt((h || e).supply)}</td><td class="num">${fmt(h ? h.tax : e.vat)}</td><td class="memo" style="white-space:normal;min-width:180px">${esc(r.note)}</td>
+        <td>${r.status === 'nobook' ? `<button class="small" data-add="${res.indexOf(r)}">장부에 입력</button>` : ''}</td>
+        <td>${e ? `${e.date.slice(5)} ${e.vat_code ? e.vat_code + ' ' + esc(VC[e.vat_code]?.name || '') : ''}` : ''}</td><td class="muted" style="font-size:12px">${esc(h ? h.approval : '')}</td></tr>`;
+      }).join('') || '<tr><td colspan="10" class="empty">해당 건이 없습니다.</td></tr>'}
+      </tbody></table></div>
+      <p class="muted">줄을 누르면 그 전표를 열어 고칠 수 있습니다. "장부에 없음"이 많으면 <b>엑셀 불러오기</b>에서 같은 홈택스 파일을 불러와 한 번에 입력할 수 있습니다.</p>`;
+    $$('#tx-res [data-fl]').forEach((b) => b.onclick = () => { st.filter = b.dataset.fl; show(); });
+    wireEntryRows($('#tx-res'));
+    $$('#tx-res [data-add]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); addToBook(res[Number(b.dataset.add)].hx); });
+  };
+  const addToBook = (h) => safe(async () => {
+    const sale = st.side === 'sale';
+    const biz = sale ? h.buyerBiz : h.supplierBiz, name = sale ? h.buyerName : h.supplierName;
+    let p = S.partners.find((x) => biz && TL.digits(x.biz_no) === biz) || S.partners.find((x) => name && TL.coName(x.name) === TL.coName(name));
+    if (!p && name) {
+      const id = await db('savePartner', { name, biz_no: bizFmt(biz) });
+      await loadRefs(); p = S.partners.find((x) => x.id === id) || null;
+      if (p) toast(`거래처 "${name}"을(를) 새로 등록했습니다.`);
+    }
+    const exempt = (/계산서/.test(h.kind) && !/세금/.test(h.kind)) || (!h.tax && /면세/.test(h.kind));
+    const code = sale ? (exempt ? '13' : h.tax ? '11' : '12') : (exempt ? '53' : h.tax ? '51' : '52');
+    go('sales', { prefill: { date: h.date, vat_code: code, item: h.item, supply: h.supply, vat: h.tax, partner_id: p ? p.id : null } });
+  });
+  $('#tx-open').onclick = () => safe(async () => {
+    const r = await window.api.openTable();
+    if (!r || r.canceled || !r.ok) { if (r && r.error) throw new Error(r.error); return; }
+    let hx = null, title = '';
+    for (const sh of r.ok.sheets) { hx = TL.parseHometax(sh.rows); if (hx) { title = sh.rows.slice(0, 5).flat().join(' ') + ' ' + r.ok.file; break; } }
+    if (!hx) throw new Error('홈택스 전자(세금)계산서 목록 엑셀이 아닙니다. 머리글에 "작성일자", "승인번호", "공급가액"이 있어야 합니다.');
+    if (!hx.length) throw new Error('파일에 계산서가 없습니다.');
+    st.hx = hx; st.file = r.ok.file; st.filter = '';
+    $('#tx-side').value = TL.guessSide(hx, S.settings.biz_no, title);
+    $('#tx-file').textContent = `${st.file} · ${hx.length}건`;
+    await run();
+  });
+  $('#tx-side').onchange = run;
+  $('#tx-xls').onclick = () => {
+    const side = st.side === 'sale' ? '매출' : '매입';
+    exportXlsx(`세금계산서대조_${side}_${st.per ? st.per.from.slice(0, 7) : ''}`, [{ name: '대조결과', title: `세금계산서 대조 (${side})`, subtitle: st.per ? `${st.per.from} ~ ${st.per.to}` : '',
+      columns: [T('결과', 'status', 12), T('작성일자', 'date', 12), T('거래처', 'name', 24), T('사업자번호', 'biz', 14), M('홈택스 공급가액', 'hs'), M('홈택스 세액', 'ht'), M('장부 공급가액', 'bs'), M('장부 세액', 'bt'), T('승인번호', 'appr', 28), T('장부일자', 'bd', 12), T('내용', 'note', 50)],
+      rows: st.res.map((r) => {
+        const h = r.hx, e = r.book;
+        return { status: TL.STATUS[r.status], date: (h || e).date, name: h ? (st.side === 'sale' ? h.buyerName : h.supplierName) : e.partner_name,
+          biz: bizFmt(h ? (st.side === 'sale' ? h.buyerBiz : h.supplierBiz) : TL.digits(e.biz_no)),
+          hs: h ? h.supply : null, ht: h ? h.tax : null, bs: e ? e.supply : null, bt: e ? e.vat : null, appr: h ? h.approval : '', bd: e ? e.date : '', note: r.note };
+      }) }]);
+  };
+  if (st.side) $('#tx-side').value = st.side;
+  if (st.hx) { $('#tx-file').textContent = `${st.file} · ${st.hx.length}건`; await run(); }
 };
 
 // ================= 부가세신고서 집계 =================
