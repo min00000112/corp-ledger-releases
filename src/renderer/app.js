@@ -876,6 +876,28 @@ PAGES.import = async () => {
     return '';
   };
   const renderPreview = () => {
+    // 다시 그려도 보던 위치와 입력 중이던 칸을 그대로 유지
+    const gw0 = $('#im-preview .grid-wrap');
+    const keep = { grid: gw0 ? gw0.scrollTop : 0, main: main.scrollTop };
+    const ae = document.activeElement;
+    const focusSel = ae && ae.closest && ae.closest('#im-preview') && ae.dataset && ae.dataset.i !== undefined
+      ? `.${[...ae.classList].find((c) => c.startsWith('im-'))}[data-i="${ae.dataset.i}"]` : null;
+    renderPreview0(isBankNow());
+    const gw1 = $('#im-preview .grid-wrap');
+    if (gw1) gw1.scrollTop = keep.grid;
+    main.scrollTop = keep.main;
+    const sel = nextFocus || focusSel; nextFocus = null;
+    if (sel) { const el = $(sel); if (el) { el.focus({ preventScroll: true }); if (el.select) el.select(); if (gw1) keepInView(gw1, el); } }
+  };
+  let nextFocus = null;
+  // 다음 칸이 화면 밖이면 조금만 내려서 보이게
+  const keepInView = (box, el) => {
+    const b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if (r.bottom > b.bottom - 4) box.scrollTop += r.bottom - b.bottom + 40;
+    else if (r.top < b.top + 34) box.scrollTop -= b.top + 34 - r.top;
+  };
+  const isBankNow = () => st.type === 'bank';
+  const renderPreview0 = () => {
     const isBank = st.type === 'bank';
     const n = drafts.filter((d) => d.checked).length;
     const noAcct = drafts.filter((d) => d.checked && !d.account).length;
@@ -896,7 +918,7 @@ PAGES.import = async () => {
     $('#im-all').onchange = () => { drafts.forEach((d) => { if (!d.blocked) d.checked = $('#im-all').checked; }); renderPreview(); };
     $$('[data-ck]').forEach((c) => c.onchange = () => { drafts[c.dataset.ck].checked = c.checked; renderPreview(); });
     $$('.im-acct').forEach((inp) => {
-      const set = (code) => { drafts[inp.dataset.i].account = code; drafts[inp.dataset.i].why = '직접 지정'; renderPreview(); };
+      const set = (code) => { drafts[inp.dataset.i].account = code; drafts[inp.dataset.i].why = '직접 지정'; nextFocus = `.im-acct[data-i="${Number(inp.dataset.i) + 1}"]`; renderPreview(); };
       inp.onchange = () => { const v = inp.value.trim(); if (!v || S.accounts.find((a) => a.code === v)) set(v); else codeHelp('account', v).then((r) => r && set(r.code)); };
       inp.onkeydown = (e) => { if (e.key === 'F2') { e.preventDefault(); codeHelp('account', inp.value).then((r) => r && set(r.code)); } };
     });
