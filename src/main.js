@@ -235,11 +235,30 @@ ipcMain.handle('backup-choose-folder', async () => {
   return { ok: getExtBackup().run('폴더 지정') };
 });
 ipcMain.handle('backup-run-now', () => getExtBackup().run('지금 백업'));
+// 폴더 열기: shell.openPath가 실패하면 탐색기로 직접 연다
+async function openFolder(dir) {
+  try {
+    if (!dir) return { error: '열 폴더가 없습니다.' };
+    if (!fs.existsSync(dir)) return { error: `폴더를 찾을 수 없습니다: ${dir} (USB·외장 드라이브나 공유 PC가 연결돼 있는지 확인하세요)` };
+    const err = await shell.openPath(dir);
+    if (!err) return { ok: dir };
+    logError('openPath', new Error(err + ' : ' + dir));
+    if (process.platform === 'win32') {
+      require('child_process').spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref();
+      return { ok: dir };
+    }
+    return { error: `폴더를 열지 못했습니다: ${err}` };
+  } catch (e) { logError('openFolder', e); return { error: `폴더를 열지 못했습니다: ${e.message}` }; }
+}
 ipcMain.handle('backup-open-folder', () => {
   const c = getExtBackup().get();
-  if (!c.folder) return { error: '백업 폴더가 지정되지 않았습니다.' };
+  if (!c.folder) {
+    // 지정 폴더가 없으면 이 PC의 자동 백업(backups) 폴더를 연다
+    const dir = path.join(localDir(), 'backups'); fs.mkdirSync(dir, { recursive: true });
+    return openFolder(dir);
+  }
   const p = path.join(c.folder, '법인장부 백업');
-  return shell.openPath(fs.existsSync(p) ? p : c.folder);
+  return openFolder(fs.existsSync(p) ? p : c.folder);
 });
 
 ipcMain.handle('restore', async () => {
@@ -382,7 +401,7 @@ ipcMain.handle('company-delete', async (_e, id) => {
   return { ok: true };
 });
 
-ipcMain.handle('open-data-folder', () => shell.openPath(dataDir()));
+ipcMain.handle('open-data-folder', () => openFolder(dataDir()));
 
 ipcMain.handle('update-check', () => updater.check());
 ipcMain.handle('update-status', () => updater.status());

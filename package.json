@@ -1,7 +1,7 @@
 {
   "name": "corp-ledger",
   "productName": "법인장부",
-  "version": "1.3.11",
+  "version": "1.3.12",
   "description": "법인 복식부기 회계 프로그램",
   "main": "src/main.js",
   "author": "corp-ledger",

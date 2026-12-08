@@ -1844,7 +1844,7 @@ PAGES.settings = async () => {
   });
   $('#s-backup').onclick = async () => { const r = await window.api.backup(); if (r.ok) toast('백업했습니다: ' + r.ok); };
   $('#s-restore').onclick = async () => { const r = await window.api.restore(); if (r.error) toast(r.error, true); else if (r.ok) { await loadRefs(); toast('복원했습니다.'); go('dashboard'); } };
-  $('#s-folder').onclick = () => window.api.openDataFolder();
+  $('#s-folder').onclick = async () => { const r = await window.api.openDataFolder(); if (r && r.error) toast(r.error, true); };
   $('#s-company').onclick = companySwitcher;
   const sealShow = () => {
     const img = S.settings.seal_image;
@@ -1875,7 +1875,7 @@ PAGES.settings = async () => {
   $('#loc-local').onclick = () => locApply('');
   const bkShow = (c) => {
     $('#bk-folder').value = c.folder || ''; $('#bk-daily').checked = !!c.daily; $('#bk-exit').checked = !!c.onExit; $('#bk-keep').value = c.keep || 30;
-    ['bk-now', 'bk-open'].forEach((id) => { $('#' + id).disabled = !c.folder; });
+    $('#bk-now').disabled = !c.folder;
     const l = c.last;
     $('#bk-last').innerHTML = !c.folder ? '폴더를 지정하면 바로 첫 백업을 합니다.' : !l ? '아직 백업하지 않았습니다.'
       : `마지막 백업: ${esc(new Date(l.time).toLocaleString('ko-KR'))} (${esc(l.reason || '')}) · ${l.ok ? esc(l.message) : `<span class="neg">실패: ${esc(l.message)}</span>`}`;
@@ -1892,7 +1892,7 @@ PAGES.settings = async () => {
     if (l && l.ok) toast('폴더를 지정하고 첫 백업을 했습니다.'); else toast('백업에 실패했습니다: ' + (l ? l.message : ''), true);
   });
   $('#bk-now').onclick = () => safe(async () => { const r = await window.api.runBackupNow(); await bkReload(); if (r.error) throw new Error(r.error); toast('백업했습니다.'); });
-  $('#bk-open').onclick = () => window.api.openBackupFolder();
+  $('#bk-open').onclick = async () => { const r = await window.api.openBackupFolder(); if (r && r.error) toast(r.error, true); };
   const showUpd = (st) => { if (!$('#s-upd-msg')) return; $('#s-upd-msg').textContent = st.message || ''; $('#s-upd-go').style.display = st.status === 'ready' ? '' : 'none'; };
   window.api.updateStatus().then(showUpd);
   $('#s-upd').onclick = async () => showUpd(await window.api.checkUpdate());
