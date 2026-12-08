@@ -407,9 +407,63 @@ ipcMain.handle('update-check', () => updater.check());
 ipcMain.handle('update-status', () => updater.status());
 ipcMain.handle('update-install', () => updater.install());
 
+// ---------- 장부 파일(.sqlite)을 더블클릭해서 열기 ----------
+const fileArg = (argv) => argv.slice(1).find((a) => /\.(sqlite|db)$/i.test(a) && fs.existsSync(a));
+async function openLedgerFile(file) {
+  if (!file || !win) return;
+  try {
+    refreshRegistry();
+    const full = path.resolve(file);
+    // 1) 지금 장부 폴더에 있는 회사 파일이면 그 회사로 전환
+    const c = reg.list.find((x) => path.resolve(path.join(dataDir(), x.file)).toLowerCase() === full.toLowerCase());
+    if (c) {
+      if (reg.current !== c.id) { reg.current = c.id; saveRegistry(); await openCurrent(); win.webContents.reload(); }
+      return;
+    }
+    // 2) 다른 곳의 파일(백업 등): 장부 파일인지 확인하고 어떻게 열지 묻기
+    const tmp = path.join(app.getPath('temp'), `ledger-open-${Date.now()}.sqlite`);
+    fs.copyFileSync(full, tmp);
+    let name = '';
+    try { const L = await Ledger.open(tmp); name = L.getSettings().company_name || ''; L.db.close(); }
+    catch { try { fs.unlinkSync(tmp); } catch { /* 무시 */ } dialog.showMessageBox(win, { type: 'error', message: '법인장부 파일이 아닙니다.', detail: full }); return; }
+    const cur = currentCompany().name || '지금 회사';
+    const r = await dialog.showMessageBox(win, {
+      type: 'question', buttons: ['새 회사로 추가해서 열기', `"${cur}"를 이 파일로 복원`, '취소'], defaultId: 0, cancelId: 2,
+      message: `${name ? `"${name}" ` : ''}장부 파일을 열까요?`,
+      detail: `${full}\n\n· 새 회사로 추가: 지금 장부는 그대로 두고 회사 목록에 추가해서 엽니다.\n· 복원: 지금 회사의 장부를 이 파일 내용으로 바꿉니다. 바꾸기 전 장부는 backups 폴더에 저장됩니다.`,
+    });
+    if (r.response === 0) {
+      let n = reg.list.length + 1;
+      while (fs.existsSync(path.join(dataDir(), `company-${n}.sqlite`)) || reg.list.find((x) => x.id === 'c' + n)) n++;
+      const nc = { id: 'c' + n, name: name || path.basename(full, path.extname(full)), file: `company-${n}.sqlite` };
+      fs.copyFileSync(tmp, path.join(dataDir(), nc.file));
+      reg.list.push(nc); reg.current = nc.id; saveRegistry();
+      await openCurrent(); win.webContents.reload();
+    } else if (r.response === 1) {
+      const dir = path.join(localDir(), 'backups'); fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `before-restore-${Date.now()}.sqlite`), ledger.exportBytes());
+      ledger.replaceWith(fs.readFileSync(full));
+      await openCurrent(); win.webContents.reload();
+    }
+    try { fs.unlinkSync(tmp); } catch { /* 무시 */ }
+  } catch (e) { logError('openLedgerFile', e); dialog.showMessageBox(win, { type: 'error', message: '파일을 열지 못했습니다.', detail: e.message }); }
+}
+// 이미 켜져 있으면 새로 켜지 않고 그 창에서 연다
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+app.on('second-instance', (_e, argv) => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  openLedgerFile(fileArg(argv));
+});
+
 app.whenReady().then(async () => {
+  if (!gotLock) return;
   await createWindow();
   if (!win) return;
+  const startFile = fileArg(process.argv);
+  if (startFile) win.webContents.once('did-finish-load', () => openLedgerFile(startFile));
   const daily = getExtBackup().runDailyIfDue();
   if (daily && daily.error) win.webContents.once('did-finish-load', () => win.webContents.send('backup-failed', daily.error));
   updater.init({ getWin: () => win, beforeInstall: () => { if (ledger) ledger.saveIfDirty(); } });
@@ -421,6 +475,7 @@ app.whenReady().then(async () => {
 });
 let exitBackupDone = false;
 app.on('before-quit', () => {
+  if (!gotLock) return;
   try { if (ledger) ledger.saveIfDirty(); } catch { /* 무시 */ }
   if (!exitBackupDone) { exitBackupDone = true; try { getExtBackup().runOnExit(); } catch { /* 종료는 막지 않음 */ } }
 });
