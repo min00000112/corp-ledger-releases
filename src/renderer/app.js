@@ -1423,6 +1423,7 @@ PAGES.salesbook = async () => {
 };
 
 // ================= 세금계산서 대조 (홈택스 목록 ↔ 장부) =================
+// 화면을 옮기지 않고 확인 체크, 장부 입력, 장부 고치기를 바로 한다
 PAGES.taxinv = async () => {
   const TL = window.TaxInvLogic;
   const st = S.memo.taxinv || { filter: '' };
@@ -1435,6 +1436,11 @@ PAGES.taxinv = async () => {
       <p class="muted" style="margin:6px 0 0">홈택스 → 전자(세금)계산서 → 목록조회 → 발급목록(매출) 또는 수취목록(매입) 조회 → 엑셀 내려받기. 계산서(면세) 목록도 됩니다.</p></div>
     <div class="card" id="tx-res"><div class="empty">홈택스 엑셀을 불러오면 결과가 여기에 나옵니다.</div></div>`;
   const bizFmt = (d) => (d && d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 5)}-${d.slice(5)}` : d || '');
+  // 확인 체크: 회사 장부에 저장 (승인번호 또는 전표번호 기준)
+  const loadChecked = () => { try { return new Set(JSON.parse(S.settings.taxinv_checked || '[]')); } catch { return new Set(); } };
+  const checked = loadChecked();
+  const ckey = (r) => (r.hx && r.hx.approval ? 'a:' + r.hx.approval : r.book ? 'e:' + r.book.id : `h:${r.hx.date}:${r.hx.supply}:${r.hx.tax}`);
+  const saveChecked = async () => { S.settings = await db('saveSettings', { taxinv_checked: JSON.stringify([...checked].slice(-5000)) }); };
   const run = async () => {
     if (!st.hx) return;
     st.side = $('#tx-side').value;
@@ -1443,46 +1449,109 @@ PAGES.taxinv = async () => {
     st.res = TL.reconcile(st.hx, book, st.side); st.per = per;
     show();
   };
-  const CLS = { ok: 'diff-ok', date: 'diff-bad', amount: 'diff-bad', partner: 'diff-bad', nobook: 'diff-bad', nohometax: 'diff-bad' };
   const show = () => {
     const res = st.res || [];
     $('#tx-xls').disabled = !res.length;
     const cnt = (k) => res.filter((r) => r.status === k).length;
-    const chips = ['', 'ok', 'date', 'amount', 'partner', 'nobook', 'nohometax'].filter((k) => !k || cnt(k))
-      .map((k) => `<button class="small ${st.filter === k ? 'primary' : ''}" data-fl="${k}">${k ? TL.STATUS[k] : '전체'} ${k ? cnt(k) : res.length}</button>`).join(' ');
-    const rows = res.filter((r) => !st.filter || r.status === st.filter);
+    const todo = (r) => r.status !== 'ok' && !checked.has(ckey(r));
+    const chips = [['', `전체 ${res.length}`], ['todo', `확인할 것 ${res.filter(todo).length}`],
+      ...['ok', 'date', 'amount', 'partner', 'nobook', 'nohometax'].filter((k) => cnt(k)).map((k) => [k, `${TL.STATUS[k]} ${cnt(k)}`])]
+      .map(([k, label]) => `<button class="small ${st.filter === k ? 'primary' : ''}" data-fl="${k}">${label}</button>`).join(' ');
+    const rows = res.filter((r) => !st.filter || (st.filter === 'todo' ? todo(r) : r.status === st.filter));
     const tot = (f) => res.reduce((a, r) => a + (f(r) || 0), 0);
     const side = st.side === 'sale' ? '매출' : '매입';
+    const act = (r, i) => {
+      if (r.status === 'nobook') return `<button class="small primary" data-add="${i}">장부에 입력</button>`;
+      if (r.status === 'date' || r.status === 'amount') return `<button class="small" data-fix="${i}">홈택스대로 고치기</button>`;
+      return '';
+    };
     $('#tx-res').innerHTML = `<div class="toolbar"><b>${side} ${st.per ? `${st.per.from} ~ ${st.per.to}` : ''}</b><span class="spacer"></span>${chips}</div>
       <p class="muted">홈택스 ${st.hx.length}건 공급가액 ${fmt(tot((r) => r.hx && r.hx.supply))} · 장부(세금계산서·계산서) ${res.filter((r) => r.book).length}건 공급가액 ${fmt(tot((r) => r.book && r.book.supply))}</p>
-      <div class="table-wrap"><table><thead><tr><th style="white-space:nowrap">결과</th><th style="white-space:nowrap">작성일자</th><th>거래처</th><th>사업자번호</th><th class="num">공급가액</th><th class="num">세액</th><th>내용</th><th></th><th>장부</th><th>승인번호</th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr style="white-space:nowrap"><th>확인</th><th>결과</th><th>작성일자</th><th>거래처</th><th>사업자번호</th><th class="num">공급가액</th><th class="num">세액</th><th>내용</th><th>처리</th><th>장부 전표</th><th>승인번호</th></tr></thead><tbody>
       ${rows.map((r) => {
-        const h = r.hx, e = r.book;
+        const i = res.indexOf(r), h = r.hx, e = r.book, ok = r.status === 'ok', ck = ok || checked.has(ckey(r));
         const nm = h ? (st.side === 'sale' ? h.buyerName : h.supplierName) : e.partner_name;
         const bz = h ? (st.side === 'sale' ? h.buyerBiz : h.supplierBiz) : TL.digits(e.biz_no);
-        return `<tr style="white-space:nowrap" ${e ? `class="click" data-entry="${e.id}"` : ''}><td><span class="${CLS[r.status]}">${TL.STATUS[r.status]}</span></td><td>${(h || e).date}</td><td>${esc(nm || '')}</td><td>${esc(bizFmt(bz))}</td>
-        <td class="num">${fmt((h || e).supply)}</td><td class="num">${fmt(h ? h.tax : e.vat)}</td><td class="memo" style="white-space:normal;min-width:180px">${esc(r.note)}</td>
-        <td>${r.status === 'nobook' ? `<button class="small" data-add="${res.indexOf(r)}">장부에 입력</button>` : ''}</td>
-        <td>${e ? `${e.date.slice(5)} ${e.vat_code ? e.vat_code + ' ' + esc(VC[e.vat_code]?.name || '') : ''}` : ''}</td><td class="muted" style="font-size:12px">${esc(h ? h.approval : '')}</td></tr>`;
-      }).join('') || '<tr><td colspan="10" class="empty">해당 건이 없습니다.</td></tr>'}
+        return `<tr style="white-space:nowrap${ck && !ok ? ';opacity:.55' : ''}"><td><input type="checkbox" data-ck="${i}" ${ck ? 'checked' : ''} ${ok ? 'disabled' : ''} title="확인함"></td>
+        <td><span class="${ok ? 'diff-ok' : 'diff-bad'}">${TL.STATUS[r.status]}</span></td><td>${(h || e).date}</td><td>${esc(nm || '')}</td><td>${esc(bizFmt(bz))}</td>
+        <td class="num">${fmt((h || e).supply)}</td><td class="num">${fmt(h ? h.tax : e.vat)}</td>
+        <td class="memo" style="white-space:normal;min-width:180px">${esc(r.note)}</td><td>${act(r, i)}</td>
+        <td>${e ? `<button class="small link" data-entry="${e.id}" title="매입매출전표 화면에서 열기">${e.date.slice(5)} ${e.vat_code ? e.vat_code + ' ' + esc(VC[e.vat_code]?.name || '') : ''}</button>` : ''}</td>
+        <td class="muted" style="font-size:12px">${esc(h ? h.approval : '')}</td></tr>`;
+      }).join('') || '<tr><td colspan="11" class="empty">해당 건이 없습니다.</td></tr>'}
       </tbody></table></div>
-      <p class="muted">줄을 누르면 그 전표를 열어 고칠 수 있습니다. "장부에 없음"이 많으면 <b>엑셀 불러오기</b>에서 같은 홈택스 파일을 불러와 한 번에 입력할 수 있습니다.</p>`;
+      <p class="muted">확인한 건은 체크해 두면 흐리게 표시되고 다음에도 기억합니다. "장부에 입력"과 "홈택스대로 고치기"는 이 화면에서 바로 저장됩니다.</p>`;
     $$('#tx-res [data-fl]').forEach((b) => b.onclick = () => { st.filter = b.dataset.fl; show(); });
     wireEntryRows($('#tx-res'));
-    $$('#tx-res [data-add]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); addToBook(res[Number(b.dataset.add)].hx); });
+    $$('#tx-res [data-ck]').forEach((c) => c.onchange = () => safe(async () => {
+      const k = ckey(res[Number(c.dataset.ck)]);
+      if (c.checked) checked.add(k); else checked.delete(k);
+      await saveChecked(); show();
+    }));
+    $$('#tx-res [data-add]').forEach((b) => b.onclick = () => addToBook(res[Number(b.dataset.add)]));
+    $$('#tx-res [data-fix]').forEach((b) => b.onclick = () => fixBook(res[Number(b.dataset.fix)]));
   };
-  const addToBook = (h) => safe(async () => {
+  const findPartner = async (h, create) => {
     const sale = st.side === 'sale';
     const biz = sale ? h.buyerBiz : h.supplierBiz, name = sale ? h.buyerName : h.supplierName;
     let p = S.partners.find((x) => biz && TL.digits(x.biz_no) === biz) || S.partners.find((x) => name && TL.coName(x.name) === TL.coName(name));
-    if (!p && name) {
-      const id = await db('savePartner', { name, biz_no: bizFmt(biz) });
-      await loadRefs(); p = S.partners.find((x) => x.id === id) || null;
-      if (p) toast(`거래처 "${name}"을(를) 새로 등록했습니다.`);
-    }
+    if (!p && create && name) { const id = await db('savePartner', { name, biz_no: bizFmt(biz) }); await loadRefs(); p = S.partners.find((x) => x.id === id) || null; }
+    return p;
+  };
+  const codeOf = (h) => {
+    const sale = st.side === 'sale';
     const exempt = (/계산서/.test(h.kind) && !/세금/.test(h.kind)) || (!h.tax && /면세/.test(h.kind));
-    const code = sale ? (exempt ? '13' : h.tax ? '11' : '12') : (exempt ? '53' : h.tax ? '51' : '52');
-    go('sales', { prefill: { date: h.date, vat_code: code, item: h.item, supply: h.supply, vat: h.tax, partner_id: p ? p.id : null } });
+    return sale ? (exempt ? '13' : h.tax ? '11' : '12') : (exempt ? '53' : h.tax ? '51' : '52');
+  };
+  // 장부에 없음 → 작은 창에서 계정·결제만 고르고 바로 저장
+  const addToBook = (r) => safe(async () => {
+    const h = r.hx, sale = st.side === 'sale';
+    if (h.supply < 0) throw new Error('마이너스(수정) 세금계산서는 매입매출전표입력에서 직접 입력하세요.');
+    const p = await findPartner(h, false);
+    const code = codeOf(h);
+    const ms = S.memo.sales || {};
+    const acct0 = sale ? (ms.acctSale || '401') : (S.settings.taxinv_acct_pur || ms.acctPur || '146');
+    const types = sale ? ['revenue'] : ['expense', 'asset'];
+    const opts = S.accounts.filter((a) => a.active && types.includes(a.type)).map((a) => `<option value="${a.code}" ${a.code === acct0 ? 'selected' : ''}>${a.code} ${esc(a.name)}</option>`).join('');
+    openModal(`<h2>장부에 입력</h2>
+      <p class="muted">${h.date} · ${esc(sale ? h.buyerName : h.supplierName)} · 공급가액 ${fmt(h.supply)} · 세액 ${fmt(h.tax)} · 유형 ${code} ${esc(VC[code].name)}</p>
+      <div style="display:grid;grid-template-columns:100px 1fr;gap:8px;align-items:center">
+        <label>품목</label><input id="ta-item" value="${esc(h.item || '')}">
+        <label>${sale ? '매출' : '매입'} 계정</label><select id="ta-acct">${opts}</select>
+        <label>결제</label><select id="ta-settle"><option value="2">외상 (${sale ? '외상매출금' : '외상매입금'})</option><option value="1">현금</option><option value="4">카드</option></select>
+        <label>거래처</label><div>${p ? esc(p.name) : `${esc(sale ? h.buyerName : h.supplierName)} <span class="muted">(거래처로 새로 등록됩니다)</span>`}</div>
+      </div>
+      <div class="toolbar" style="margin-top:14px"><span class="spacer"></span><button class="primary" id="ta-save">저장</button><button id="ta-cancel">취소</button></div>`);
+    $('#ta-cancel').onclick = closeModal;
+    $('#ta-save').onclick = () => safe(async () => {
+      const acct = $('#ta-acct').value;
+      const pp = await findPartner(h, true);
+      await db('saveSalesEntry', { date: h.date, vat_code: code, item: $('#ta-item').value.trim(), supply: h.supply, vat: h.tax, partner_id: pp ? pp.id : null, e_invoice: true, settle: $('#ta-settle').value, account_code: acct });
+      if (sale) ms.acctSale = acct; else { ms.acctPur = acct; S.settings = await db('saveSettings', { taxinv_acct_pur: acct }); }
+      S.memo.sales = ms;
+      closeModal(); toast('장부에 입력했습니다.'); await run();
+    });
+    $('#ta-save').focus();
+  });
+  const confirmBox = (msg) => new Promise((resolve) => {
+    openModal(`<h2>장부 고치기</h2><p style="white-space:pre-line">${esc(msg)}</p><div class="toolbar"><span class="spacer"></span><button class="primary" id="cb-ok">고치기</button><button id="cb-no">취소</button></div>`);
+    $('#cb-ok').onclick = () => { closeModal(); resolve(true); }; $('#cb-no').onclick = () => { closeModal(); resolve(false); }; $('#cb-ok').focus();
+  });
+  // 날짜·금액 다름 → 장부 전표를 홈택스 값으로 바로 고치기
+  const fixBook = (r) => safe(async () => {
+    const h = r.hx, e = await db('getEntry', r.book.id);
+    if (!e || !e.vat_code) throw new Error('이 전표는 매입매출전표입력에서 직접 고치세요.');
+    if (h.supply < 0) throw new Error('마이너스(수정) 세금계산서는 직접 고치세요.');
+    const amtChange = e.supply !== h.supply || e.vat !== h.tax;
+    if (amtChange && e.settle === '3') throw new Error('혼합 분개 전표는 금액을 자동으로 고칠 수 없습니다. 장부 전표 버튼을 눌러 직접 고치세요.');
+    const sideOf = VC[e.vat_code].side;
+    const al = e.lines.find((l) => !['101', '103', '108', '135', '251', '253', '255'].includes(l.account_code) && (sideOf === 'sale' ? l.credit : l.debit));
+    const what = [e.date !== h.date ? `일자 ${e.date} → ${h.date}` : '', e.supply !== h.supply ? `공급가액 ${fmt(e.supply)} → ${fmt(h.supply)}` : '', e.vat !== h.tax ? `세액 ${fmt(e.vat)} → ${fmt(h.tax)}` : ''].filter(Boolean).join('\n');
+    if (!(await confirmBox(`장부 전표를 홈택스 내용대로 고칠까요?\n\n${what}`))) return;
+    await db('saveSalesEntry', { id: e.id, date: h.date, vat_code: e.vat_code, item: e.item, qty: amtChange ? null : e.qty, price: amtChange ? null : e.price, supply: h.supply, vat: h.tax,
+      partner_id: e.partner_id, e_invoice: true, settle: e.settle || '2', account_code: al ? al.account_code : (sideOf === 'sale' ? '401' : '146'),
+      lines: e.settle === '3' ? e.lines.map((l) => ({ account_code: l.account_code, debit: l.debit, credit: l.credit, memo: l.memo, partner_id: l.partner_id })) : undefined });
+    toast('장부를 고쳤습니다.'); await run();
   });
   $('#tx-open').onclick = () => safe(async () => {
     const r = await window.api.openTable();
@@ -1500,10 +1569,10 @@ PAGES.taxinv = async () => {
   $('#tx-xls').onclick = () => {
     const side = st.side === 'sale' ? '매출' : '매입';
     exportXlsx(`세금계산서대조_${side}_${st.per ? st.per.from.slice(0, 7) : ''}`, [{ name: '대조결과', title: `세금계산서 대조 (${side})`, subtitle: st.per ? `${st.per.from} ~ ${st.per.to}` : '',
-      columns: [T('결과', 'status', 12), T('작성일자', 'date', 12), T('거래처', 'name', 24), T('사업자번호', 'biz', 14), M('홈택스 공급가액', 'hs'), M('홈택스 세액', 'ht'), M('장부 공급가액', 'bs'), M('장부 세액', 'bt'), T('승인번호', 'appr', 28), T('장부일자', 'bd', 12), T('내용', 'note', 50)],
+      columns: [T('확인', 'ck', 6), T('결과', 'status', 12), T('작성일자', 'date', 12), T('거래처', 'name', 24), T('사업자번호', 'biz', 14), M('홈택스 공급가액', 'hs'), M('홈택스 세액', 'ht'), M('장부 공급가액', 'bs'), M('장부 세액', 'bt'), T('승인번호', 'appr', 28), T('장부일자', 'bd', 12), T('내용', 'note', 50)],
       rows: st.res.map((r) => {
         const h = r.hx, e = r.book;
-        return { status: TL.STATUS[r.status], date: (h || e).date, name: h ? (st.side === 'sale' ? h.buyerName : h.supplierName) : e.partner_name,
+        return { ck: r.status === 'ok' || checked.has(ckey(r)) ? '✓' : '', status: TL.STATUS[r.status], date: (h || e).date, name: h ? (st.side === 'sale' ? h.buyerName : h.supplierName) : e.partner_name,
           biz: bizFmt(h ? (st.side === 'sale' ? h.buyerBiz : h.supplierBiz) : TL.digits(e.biz_no)),
           hs: h ? h.supply : null, ht: h ? h.tax : null, bs: e ? e.supply : null, bt: e ? e.vat : null, appr: h ? h.approval : '', bd: e ? e.date : '', note: r.note };
       }) }]);

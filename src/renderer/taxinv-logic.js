@@ -115,6 +115,7 @@
     pass((h, b) => samePartner(h, b) && sameAmt(h, b) && ym(h.date) === ym(b.e.date), 'date', (h, e) => `작성일자 다름 (홈택스 ${h.date} / 장부 ${e.date})`);
     pass((h, b) => samePartner(h, b) && h.date === b.e.date, 'amount', (h, e) => amtNote(h, e));
     pass((h, b) => samePartner(h, b) && ym(h.date) === ym(b.e.date) && h.supply + h.tax === b.e.supply + b.e.vat, 'amount', (h, e) => amtNote(h, e));
+    pass((h, b) => samePartner(h, b) && ym(h.date) === ym(b.e.date), 'amount', (h, e) => amtNote(h, e));
     // 거래처가 장부에 없거나 사업자번호가 달라도 같은 날 같은 금액이면 짝지음(확인 필요)
     pass((h, b) => sameAmt(h, b) && h.date === b.e.date, 'partner', (h, e) => `거래처 다름 (홈택스 ${h.name || h.biz} / 장부 ${e.partner_name || '없음'})`);
     for (const h of H) if (!h.used) out.push({ status: 'nobook', hx: h, book: null, note: '장부에 입력되지 않음' });
