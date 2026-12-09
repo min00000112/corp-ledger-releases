@@ -699,15 +699,15 @@ PAGES.sales = async (params) => {
       <div class="grid-wrap" id="s-grid" style="max-height:calc(100vh - 520px)"></div>
       <div class="sumbar" id="s-sum"></div>
       <div id="s-editbar"></div>
-      <div class="inrow" style="grid-template-columns:48px 62px 1fr 70px 100px 120px 110px 110px 46px 50px">
+      <div class="inrow" style="grid-template-columns:48px 62px 1.3fr 1fr 70px 100px 120px 110px 46px 50px">
         <label>일<input id="v-day" maxlength="2"></label>
         <label>유형 <span class="nm" id="v-code-nm"></span><input id="v-code" maxlength="2" placeholder="11"></label>
+        <label>거래처 <span class="nm" id="v-pt-nm"></span><input id="v-pt" placeholder="코드 F2"></label>
         <label>품목<input id="v-item"></label>
         <label>수량<input class="money" id="v-qty"></label>
         <label>단가<input class="money" id="v-price"></label>
         <label>공급가액<input class="money" id="v-sup"></label>
         <label>부가세<input class="money" id="v-vat"></label>
-        <label>거래처 <span class="nm" id="v-pt-nm"></span><input id="v-pt" placeholder="코드 F2"></label>
         <label>전자<input id="v-elec" maxlength="1" placeholder="0/1"></label>
         <label>분개<input id="v-settle" maxlength="1" placeholder="1~4"></label>
       </div>
@@ -727,11 +727,13 @@ PAGES.sales = async (params) => {
     partner_id: I.pt.dataset.id ? Number(I.pt.dataset.id) : null, e_invoice: I.elec.value === '1', settle: I.settle.value, account_code: I.acct.value, lines: mixLines || undefined,
   });
   const render = () => {
-    $('#s-grid').innerHTML = `<table class="vgrid"><thead><tr><th>일</th><th>번호</th><th>유형</th><th>품목</th><th class="num">수량</th><th class="num">단가</th><th class="num">공급가액</th><th class="num">부가세</th><th class="num">합계</th><th>코드</th><th>거래처</th><th>전자</th><th>분개</th></tr></thead><tbody>
-      ${list.map((e) => `<tr class="click ${e.id === editId ? 'sel' : ''}" data-id="${e.id}"><td>${e.date.slice(8)}</td><td class="muted">${e.no}</td>
-        <td>${e.vat_code ? `${e.vat_code} ${esc(VC[e.vat_code]?.name || '')}` : `<span class="muted">${e.vat_side === 'sale' ? '매출' : '매입'}·${esc(e.vat_type || '')}</span>`}</td>
-        <td class="memo">${esc(e.item || e.description)}</td><td class="num">${e.qty ? fmt(e.qty) : ''}</td><td class="num">${e.price ? fmt(e.price) : ''}</td>
-        <td class="num">${fmt(e.supply)}</td><td class="num">${fmt(e.vat)}</td><td class="num">${fmt(e.supply + e.vat)}</td><td class="muted">${esc(e.partner_code || '')}</td><td>${esc(e.partner_name || '')}</td>
+    $('#s-grid').innerHTML = `<table class="vgrid"><thead><tr><th style="width:40px">일</th><th style="width:56px">구분</th><th style="width:80px">유형</th><th style="width:64px">코드</th><th>거래처</th><th style="width:22%">품목</th><th class="num">수량</th><th class="num">단가</th><th class="num">공급가액</th><th class="num">부가세</th><th class="num">합계</th><th>전자</th><th>분개</th></tr></thead><tbody>
+      ${list.map((e) => `<tr class="click ${e.id === editId ? 'sel' : ''}" data-id="${e.id}"><td>${e.date.slice(8)}</td>
+        <td><span class="gubun ${e.vat_side === 'sale' ? 'g2' : 'g1'}">${e.vat_side === 'sale' ? '매출' : '매입'}</span></td>
+        <td>${e.vat_code ? `${e.vat_code} ${esc(VC[e.vat_code]?.name || '')}` : `<span class="muted">${esc(e.vat_type || '')}</span>`}</td>
+        <td class="muted">${esc(e.partner_code || '')}</td><td>${esc(e.partner_name || '')}</td>
+        <td class="memo" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(e.item || e.description)}">${esc(e.item || e.description)}</td><td class="num">${e.qty ? fmt(e.qty) : ''}</td><td class="num">${e.price ? fmt(e.price) : ''}</td>
+        <td class="num">${fmt(e.supply)}</td><td class="num">${fmt(e.vat)}</td><td class="num">${fmt(e.supply + e.vat)}</td>
         <td>${e.e_invoice ? '전자' : ''}</td><td>${e.settle ? { 1: '현금', 2: '외상', 3: '혼합', 4: '카드' }[e.settle] : ''}</td></tr>`).join('') || '<tr><td colspan="13" class="empty">이 달의 매입매출 전표가 없습니다.</td></tr>'}</tbody></table>`;
     $$('#s-grid tr[data-id]').forEach((tr) => tr.onclick = () => selectEntry(Number(tr.dataset.id)));
     const t = (side) => list.filter((e) => e.vat_side === side).reduce((a, e) => ({ s: a.s + e.supply, v: a.v + e.vat }), { s: 0, v: 0 });
@@ -827,8 +829,8 @@ PAGES.sales = async (params) => {
   enterChain([
     { el: I.day, check: async () => { const d = Number(I.day.value); return d >= 1 && d <= lastDay(st.y, st.m); } },
     { el: I.code, check: async () => { if (!vc()) { toast('유형 코드를 확인하세요. (11~22, 51~62)', true); return false; } return true; } },
-    { el: I.item }, { el: I.qty }, { el: I.price }, { el: I.sup }, { el: I.vat },
     { el: I.pt, check: () => resolveCode('partner', I.pt, $('#v-pt-nm'), true), help: async () => { const r = await codeHelp('partner', I.pt.value); if (r) { I.pt.value = r.code; I.pt.dataset.id = r.id; $('#v-pt-nm').textContent = r.name; } I.pt.focus(); } },
+    { el: I.item }, { el: I.qty }, { el: I.price }, { el: I.sup }, { el: I.vat },
     { el: I.elec },
     { el: I.settle, check: async () => !!I.settle.value },
     { el: I.acct, check: () => resolveCode('account', I.acct, $('#v-acct-nm'), false), help: async () => { const r = await codeHelp('account', I.acct.value); if (r) { I.acct.value = r.code; mixLines = null; preview(); } I.acct.focus(); } },
